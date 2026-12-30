@@ -13,6 +13,7 @@ public struct ContentView: View {
     @State private var showPhotoPicker = false
     @State private var showCamera = false
     @State private var showSettings = false
+    @State private var showEngineSettings = false
 
     private var effectiveScheme: ColorScheme {
         vm.themePreference.colorScheme ?? systemScheme
@@ -562,12 +563,37 @@ public struct ContentView: View {
 
                 Spacer()
 
-                Toggle("Toggle engine", isOn: Binding(
-                    get: { vm.engineEnabled },
-                    set: { vm.setEngineEnabled($0) }
-                ))
-                .labelsHidden()
-                .tint(palette.tertiary)
+                HStack(spacing: 8) {
+                    Button {
+                        withAnimation(.easeOut(duration: 0.16)) {
+                            showEngineSettings.toggle()
+                        }
+                    } label: {
+                        Image(systemName: "gearshape")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(showEngineSettings ? palette.onPrimary : palette.onSurfaceVariant)
+                            .frame(width: 28, height: 28)
+                            .background(showEngineSettings ? palette.primary : palette.surfaceLow)
+                            .clipShape(RoundedRectangle(cornerRadius: 6))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6)
+                                    .stroke(showEngineSettings ? palette.primary : palette.outlineVariant, lineWidth: 1)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Engine settings")
+
+                    Toggle("Toggle engine", isOn: Binding(
+                        get: { vm.engineEnabled },
+                        set: { vm.setEngineEnabled($0) }
+                    ))
+                    .labelsHidden()
+                    .tint(palette.tertiary)
+                }
+            }
+
+            if showEngineSettings {
+                engineSettingsDrawer
             }
 
             if vm.engineEnabled, let err = vm.stockfish.error {
@@ -616,6 +642,131 @@ public struct ContentView: View {
             RoundedRectangle(cornerRadius: 8)
                 .stroke(palette.outlineVariant, lineWidth: 1)
         )
+    }
+
+    private var engineSettingsDrawer: some View {
+        VStack(spacing: 10) {
+            Rectangle()
+                .fill(palette.outlineVariant)
+                .frame(height: 1)
+
+            // MultiPV Lines (1..5)
+            HStack {
+                Text("Lines")
+                    .font(ValkFont.sans(12, weight: .medium))
+                    .foregroundStyle(palette.onSurfaceVariant)
+                Spacer()
+                HStack(spacing: 2) {
+                    ForEach([1, 2, 3, 4, 5], id: \.self) { count in
+                        let selected = vm.multiPV == count
+                        Button {
+                            vm.multiPV = count
+                        } label: {
+                            Text("\(count)")
+                                .font(ValkFont.mono(11.5))
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 4)
+                                .background(selected ? palette.primary : .clear)
+                                .foregroundStyle(selected ? palette.onPrimary : palette.onSurfaceVariant)
+                                .clipShape(RoundedRectangle(cornerRadius: 4))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(2)
+                .background(palette.surfaceLow)
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6)
+                        .stroke(palette.outlineVariant, lineWidth: 1)
+                )
+            }
+
+            // Depth slider (10..24) + Infinite toggle
+            HStack(spacing: 8) {
+                Text("Depth")
+                    .font(ValkFont.sans(12, weight: .medium))
+                    .foregroundStyle(palette.onSurfaceVariant)
+
+                Slider(
+                    value: Binding(
+                        get: { Double(vm.engineDepth) },
+                        set: { vm.engineDepth = Int($0.rounded()) }
+                    ),
+                    in: 10...24,
+                    step: 1
+                )
+                .tint(palette.tertiary)
+                .disabled(vm.infiniteAnalysis)
+                .opacity(vm.infiniteAnalysis ? 0.4 : 1.0)
+
+                Text(vm.infiniteAnalysis ? "∞" : "d\(vm.engineDepth)")
+                    .font(ValkFont.mono(11.5))
+                    .foregroundStyle(palette.onSurface)
+                    .frame(width: 28, alignment: .trailing)
+
+                Button {
+                    vm.infiniteAnalysis.toggle()
+                } label: {
+                    Image(systemName: "infinity")
+                        .font(.system(size: 12, weight: .semibold))
+                        .frame(width: 28, height: 26)
+                        .background(vm.infiniteAnalysis ? palette.tertiary : palette.surfaceLow)
+                        .foregroundStyle(vm.infiniteAnalysis ? palette.onTertiary : palette.onSurfaceVariant)
+                        .clipShape(RoundedRectangle(cornerRadius: 5))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 5)
+                                .stroke(vm.infiniteAnalysis ? palette.tertiary : palette.outlineVariant, lineWidth: 1)
+                        )
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Toggle infinite analysis")
+            }
+
+            // Hash Size (16 / 32 / 64 / 128 MB)
+            HStack {
+                Text("Hash")
+                    .font(ValkFont.sans(12, weight: .medium))
+                    .foregroundStyle(palette.onSurfaceVariant)
+                Spacer()
+                HStack(spacing: 2) {
+                    ForEach([16, 32, 64, 128], id: \.self) { mb in
+                        let selected = vm.hashMB == mb
+                        Button {
+                            vm.hashMB = mb
+                        } label: {
+                            Text("\(mb)M")
+                                .font(ValkFont.mono(11))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(selected ? palette.primary : .clear)
+                                .foregroundStyle(selected ? palette.onPrimary : palette.onSurfaceVariant)
+                                .clipShape(RoundedRectangle(cornerRadius: 4))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(2)
+                .background(palette.surfaceLow)
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6)
+                        .stroke(palette.outlineVariant, lineWidth: 1)
+                )
+            }
+
+            // Best-move arrows toggle
+            HStack {
+                Text("Best-move arrows")
+                    .font(ValkFont.sans(12, weight: .medium))
+                    .foregroundStyle(palette.onSurfaceVariant)
+                Spacer()
+                Toggle("Best-move arrows", isOn: $vm.showBestMoveArrows)
+                    .labelsHidden()
+                    .tint(palette.tertiary)
+            }
+        }
+        .padding(.top, 2)
     }
 
     // MARK: - FEN & PGN Card
@@ -755,19 +906,8 @@ public struct ContentView: View {
                     }
                 }
 
-                Section("Stockfish engine") {
-                    Toggle("Auto-run after scan", isOn: $vm.autoRunEngine)
-                    Toggle("Show best-move arrows", isOn: $vm.showBestMoveArrows)
-                    Picker("Engine lines", selection: $vm.multiPV) {
-                        Text("1 line").tag(1)
-                        Text("2 lines").tag(2)
-                        Text("3 lines").tag(3)
-                    }
-                    Picker("Search depth", selection: $vm.engineDepth) {
-                        Text("Depth 12 (fast)").tag(12)
-                        Text("Depth 16 (balanced)").tag(16)
-                        Text("Depth 20 (deep)").tag(20)
-                    }
+                Section("General") {
+                    Toggle("Auto-run Stockfish after scan", isOn: $vm.autoRunEngine)
                 }
 
                 Section("About") {

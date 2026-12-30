@@ -48,21 +48,37 @@ public final class StockfishEngineService {
     private var activeTurn: SideColor = .white
     private var multiPV: Int = 2
     private var targetDepth: Int = 16
+    private var infinite: Bool = false
+    private var hashMB: Int = 32
 
     public init() {}
 
-    public func configure(multiPV: Int, depth: Int) {
-        let clampedPV = max(1, min(3, multiPV))
-        let clampedDepth = max(8, min(22, depth))
+    public func configure(multiPV: Int, depth: Int, infinite: Bool, hashMB: Int) {
+        let clampedPV = max(1, min(5, multiPV))
+        let clampedDepth = max(10, min(24, depth))
+        let clampedHash = max(16, min(128, hashMB))
+
         let pvChanged = clampedPV != self.multiPV
+        let hashChanged = clampedHash != self.hashMB
+        let limitChanged = clampedDepth != self.targetDepth || infinite != self.infinite
+
         self.multiPV = clampedPV
         self.targetDepth = clampedDepth
+        self.infinite = infinite
+        self.hashMB = clampedHash
 
-        if pvChanged, let engine, isReady {
+        if (pvChanged || hashChanged || limitChanged), let engine, isReady {
             Task {
                 await engine.send(command: .stop)
-                await engine.send(command: .setoption(id: "MultiPV", value: "\(clampedPV)"))
+                if hashChanged {
+                    await engine.send(command: .setoption(id: "Hash", value: "\(clampedHash)"))
+                }
+                if pvChanged {
+                    await engine.send(command: .setoption(id: "MultiPV", value: "\(clampedPV)"))
+                }
                 if let fen = self.pendingFEN, self.isRunning {
+                    self.lines = []
+                    self.depth = 0
                     await self.dispatchSearch(engine: engine, fen: fen)
                 }
             }
@@ -156,9 +172,14 @@ public final class StockfishEngineService {
     private func dispatchSearch(engine: Engine, fen: String) async {
         guard await engine.isRunning else { return }
         await engine.send(command: .stop)
+        await engine.send(command: .setoption(id: "Hash", value: "\(hashMB)"))
         await engine.send(command: .setoption(id: "MultiPV", value: "\(multiPV)"))
         await engine.send(command: .position(.fen(fen)))
-        await engine.send(command: .go(depth: targetDepth))
+        if infinite {
+            await engine.send(command: .go(infinite: true))
+        } else {
+            await engine.send(command: .go(depth: targetDepth))
+        }
     }
 
     private func handle(_ response: EngineResponse, engine: Engine) {

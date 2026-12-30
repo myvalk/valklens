@@ -33,7 +33,9 @@ export class StockfishController {
   private currentFen: string | null = null;
   private currentTurn: 'w' | 'b' = 'w';
   private multiPv = 2;
-  private targetDepth = 18;
+  private targetDepth = 16;
+  private infinite = false;
+  private hashMb = 32;
   private searchGen = 0;
 
   private state: EngineStatus = {
@@ -90,6 +92,7 @@ export class StockfishController {
 
   private handleUciLine(line: string): void {
     if (line === 'uciok') {
+      this.worker?.postMessage(`setoption name Hash value ${this.hashMb}`);
       this.worker?.postMessage(`setoption name MultiPV value ${this.multiPv}`);
       this.worker?.postMessage('isready');
       return;
@@ -152,15 +155,39 @@ export class StockfishController {
     return { multipv, depth, scoreType, scoreValue, pv };
   }
 
-  configure(options: { multiPv?: number; depth?: number }): void {
-    const prevMultiPv = this.multiPv;
-    if (options.multiPv) this.multiPv = Math.max(1, Math.min(3, options.multiPv));
-    if (options.depth) this.targetDepth = Math.max(8, Math.min(24, options.depth));
+  configure(options: {
+    multiPv?: number;
+    depth?: number;
+    infinite?: boolean;
+    hashMb?: number;
+  }): void {
+    const nextMultiPv =
+      options.multiPv !== undefined ? Math.max(1, Math.min(5, options.multiPv)) : this.multiPv;
+    const nextDepth =
+      options.depth !== undefined ? Math.max(10, Math.min(24, options.depth)) : this.targetDepth;
+    const nextInfinite = options.infinite !== undefined ? options.infinite : this.infinite;
+    const nextHashMb =
+      options.hashMb !== undefined ? Math.max(16, Math.min(128, options.hashMb)) : this.hashMb;
 
-    if (this.worker && this.state.ready && prevMultiPv !== this.multiPv) {
+    const pvChanged = nextMultiPv !== this.multiPv;
+    const hashChanged = nextHashMb !== this.hashMb;
+    const limitChanged = nextDepth !== this.targetDepth || nextInfinite !== this.infinite;
+
+    this.multiPv = nextMultiPv;
+    this.targetDepth = nextDepth;
+    this.infinite = nextInfinite;
+    this.hashMb = nextHashMb;
+
+    if (this.worker && this.state.ready && (pvChanged || hashChanged || limitChanged)) {
       this.worker.postMessage('stop');
-      this.worker.postMessage(`setoption name MultiPV value ${this.multiPv}`);
+      if (hashChanged) {
+        this.worker.postMessage(`setoption name Hash value ${this.hashMb}`);
+      }
+      if (pvChanged) {
+        this.worker.postMessage(`setoption name MultiPV value ${this.multiPv}`);
+      }
       if (this.currentFen && this.state.running) {
+        this.emit({ lines: [], depth: 0, bestMove: undefined });
         this.startCurrentSearch();
       }
     }
@@ -199,7 +226,7 @@ export class StockfishController {
     if (!this.worker || !this.currentFen) return;
     this.worker.postMessage('stop');
     this.worker.postMessage(`position fen ${this.currentFen}`);
-    this.worker.postMessage(`go depth ${this.targetDepth}`);
+    this.worker.postMessage(this.infinite ? 'go infinite' : `go depth ${this.targetDepth}`);
   }
 
   stop(): void {

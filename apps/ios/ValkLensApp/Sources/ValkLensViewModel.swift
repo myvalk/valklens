@@ -57,6 +57,18 @@ public final class ValkLensViewModel {
             syncEngine()
         }
     }
+    public var infiniteAnalysis: Bool {
+        didSet {
+            UserDefaults.standard.set(infiniteAnalysis, forKey: "vl_infinite")
+            syncEngine()
+        }
+    }
+    public var hashMB: Int {
+        didSet {
+            UserDefaults.standard.set(hashMB, forKey: "vl_hash_mb")
+            syncEngine()
+        }
+    }
 
     public let stockfish = StockfishEngineService()
     private let recognizer = ChessTileRecognizer()
@@ -68,6 +80,8 @@ public final class ValkLensViewModel {
         self.showBestMoveArrows = d.object(forKey: "vl_arrows") as? Bool ?? true
         self.multiPV = d.object(forKey: "vl_multipv") as? Int ?? 2
         self.engineDepth = d.object(forKey: "vl_depth") as? Int ?? 16
+        self.infiniteAnalysis = d.object(forKey: "vl_infinite") as? Bool ?? false
+        self.hashMB = d.object(forKey: "vl_hash_mb") as? Int ?? 32
         self.recognizer.warmUp()
     }
 
@@ -84,7 +98,12 @@ public final class ValkLensViewModel {
     }
 
     public func syncEngine() {
-        stockfish.configure(multiPV: multiPV, depth: engineDepth)
+        stockfish.configure(
+            multiPV: multiPV,
+            depth: engineDepth,
+            infinite: infiniteAnalysis,
+            hashMB: hashMB
+        )
         if engineEnabled, let fen = currentFEN, !editMode {
             stockfish.analyze(fen: fen)
         } else {

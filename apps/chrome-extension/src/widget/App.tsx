@@ -170,13 +170,23 @@ export function App() {
     sf.configure({
       multiPv: settings.multiPv,
       depth: settings.engineDepth,
+      infinite: settings.infiniteAnalysis,
+      hashMb: settings.hashMb,
     });
     if (engineEnabled && currentFen && !editMode) {
       sf.analyze(currentFen);
     } else {
       sf.stop();
     }
-  }, [engineEnabled, currentFen, editMode, settings.multiPv, settings.engineDepth]);
+  }, [
+    engineEnabled,
+    currentFen,
+    editMode,
+    settings.multiPv,
+    settings.engineDepth,
+    settings.infiniteAnalysis,
+    settings.hashMb,
+  ]);
 
   const applyScanResult = useCallback(
     (result: ValkLensScanResult, sourceDataUrl?: string) => {
@@ -769,10 +779,12 @@ export function App() {
               fen={currentFen}
               enabled={engineEnabled}
               status={engineStatus}
+              settings={settings}
               onToggle={(next) => {
                 if (next && editMode) setEditMode(false);
                 setEngineEnabled(next);
               }}
+              onUpdateSettings={handleUpdateSettings}
               onPlayUciMove={handlePlayUciMove}
             />
 
