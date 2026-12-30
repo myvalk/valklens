@@ -106,7 +106,7 @@ public final class ChessTileRecognizer: @unchecked Sendable {
 
         guard let match = scan else { return nil }
         let resolved = ChessboardDetector.resolveOrientation(match.prediction.placement)
-        let pos = ChessPosition.parse(fen: resolved.placement, defaultTurn: defaultTurn)
+        let pos = ChessPosition.parse(fen: resolved.placement, defaultTurn: defaultTurn)?.resolvingCheckTurn()
         let fullFEN = pos?.fen ?? "\(resolved.placement) \(defaultTurn.rawValue) - - 0 1"
         let elapsedMs = Int(round((CFAbsoluteTimeGetCurrent() - start) * 1000))
 

@@ -1,4 +1,4 @@
-import { getFenTurn, getLegalUciMoves, hasBothKings } from '@valklens/core';
+import { getFenTurn, getLegalUciMoves, validatePositionForEngine } from '@valklens/core';
 
 export interface EngineLine {
   multipv: number;
@@ -225,14 +225,15 @@ export class StockfishController {
   }
 
   analyze(fen: string): void {
-    if (!hasBothKings(fen)) {
+    const validationError = validatePositionForEngine(fen);
+    if (validationError) {
       this.stop();
       this.emit({
         fen,
         lines: [],
         depth: 0,
         bestMove: undefined,
-        error: 'Both kings must be on the board to run Stockfish.',
+        error: validationError,
       });
       return;
     }

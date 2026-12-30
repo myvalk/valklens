@@ -133,4 +133,21 @@ final class ValkLensCoreTests: XCTestCase {
         XCTAssertEqual(pred.placement, "7k/8/8/8/8/8/8/R7")
         XCTAssertGreaterThan(pred.minConfidence, 0.98)
     }
+
+    func testCheckTurnAutoResolutionAndEngineValidation() throws {
+        // Black king on g7 is in check from White rook on d7
+        let illegalWhiteTurn = try XCTUnwrap(
+            ChessPosition.parse(fen: "8/3R2k1/4p1p1/4P1b1/1P3r1P/7K/8/8 w - - 0 1")
+        )
+        XCTAssertNotNil(illegalWhiteTurn.engineValidationError)
+        XCTAssertTrue(illegalWhiteTurn.engineValidationError?.contains("Black") == true)
+
+        let autoResolved = illegalWhiteTurn.resolvingCheckTurn()
+        XCTAssertEqual(autoResolved.turn, .black)
+        XCTAssertNil(autoResolved.engineValidationError)
+
+        // Pawn on rank 1 is illegal for Stockfish
+        let badPawn = try XCTUnwrap(ChessPosition.parse(fen: "4k3/8/8/8/8/8/8/P3K3 w - - 0 1"))
+        XCTAssertNotNil(badPawn.engineValidationError)
+    }
 }

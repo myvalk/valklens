@@ -85,11 +85,19 @@ public final class StockfishEngineService {
     }
 
     public func analyze(fen: String) {
-        guard let pos = ChessPosition.parse(fen: fen), pos.hasBothKings else {
+        guard let pos = ChessPosition.parse(fen: fen) else {
             stop()
             lines = []
             depth = 0
-            error = "Both kings must be on the board to run Stockfish."
+            error = "Invalid FEN position."
+            return
+        }
+
+        if let validationError = pos.engineValidationError {
+            stop()
+            lines = []
+            depth = 0
+            error = validationError
             return
         }
 

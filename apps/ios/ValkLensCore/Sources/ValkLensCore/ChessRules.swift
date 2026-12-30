@@ -169,6 +169,45 @@ public struct ChessPosition: Equatable, Sendable {
         return wk == 1 && bk == 1
     }
 
+    public var hasPawnsOnBackRanks: Bool {
+        for f in 0..<8 {
+            if board[f]?.role == .pawn || board[56 + f]?.role == .pawn {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// Returns a human-readable error if the position is illegal for Stockfish
+    /// (missing/extra kings, pawns on rank 1 or 8, or the non-moving side's king in check).
+    public var engineValidationError: String? {
+        guard hasBothKings else {
+            return "Both kings must be on the board to run Stockfish."
+        }
+        if hasPawnsOnBackRanks {
+            return "Illegal position: pawns cannot be on rank 1 or 8."
+        }
+        let usInCheck = isInCheck(turn)
+        let themInCheck = isInCheck(turn.opposite)
+        if themInCheck {
+            if usInCheck {
+                return "Illegal position: both kings are in check."
+            }
+            return "\(turn.opposite.label)'s king is in check — switch turn to \(turn.opposite.label) to run Stockfish."
+        }
+        return nil
+    }
+
+    /// If the non-moving side's king is in check while the moving side's king is not,
+    /// flips side-to-move to the side in check (used right after scanning a board).
+    public func resolvingCheckTurn() -> ChessPosition {
+        guard hasBothKings else { return self }
+        if isInCheck(turn.opposite) && !isInCheck(turn) {
+            return withTurn(turn.opposite)
+        }
+        return self
+    }
+
     public var placementFEN: String {
         var ranks: [String] = []
         for r in stride(from: 7, through: 0, by: -1) {
