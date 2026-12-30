@@ -31,7 +31,7 @@ import type {
 } from '../shared/messages';
 import {
   cropDataUrlToBlob,
-  recognizeChessboardImage,
+  recognizeAllChessboards,
   warmUpRecognizer,
   type ValkLensScanResult,
 } from './vision/recognizer';
@@ -78,6 +78,8 @@ export function App() {
   const [preferredTurn, setPreferredTurn] = useState<SideColor>('w');
   const [timeline, setTimeline] = useState<GameTimeline | null>(null);
   const [scannedBaseFen, setScannedBaseFen] = useState<string | null>(null);
+  const [detectedBoards, setDetectedBoards] = useState<ValkLensScanResult[]>([]);
+  const [selectedBoardIndex, setSelectedBoardIndex] = useState(0);
   const [orientation, setOrientation] = useState<Orientation>('white');
   const [editMode, setEditMode] = useState(false);
   const [scanning, setScanning] = useState(false);
@@ -207,17 +209,15 @@ export function App() {
       setOrientation(result.orientation);
       setEditMode(false);
 
-      const confPct = Math.round(result.confidence * 100);
-      const monoDetail = `${result.elapsedMs}ms · ${confPct}%`;
-
       if (!result.plausible || !result.reliable) {
+        const confPct = Math.round(result.confidence * 100);
         setBanner({
           kind: 'warn',
           text: 'Verify position',
-          monoDetail,
+          monoDetail: `${confPct}%`,
           actionLabel: 'Edit board',
           onAction: () => setEditMode(true),
-          secondaryLabel: sourceDataUrl ? 'Crop frame' : undefined,
+          secondaryLabel: sourceDataUrl ? 'Crop' : undefined,
           onSecondary: sourceDataUrl
             ? () =>
                 setCropPrompt({
@@ -227,19 +227,7 @@ export function App() {
             : undefined,
         });
       } else {
-        setBanner({
-          kind: 'info',
-          text: 'Board scanned',
-          monoDetail,
-          actionLabel: sourceDataUrl ? 'Crop frame' : undefined,
-          onAction: sourceDataUrl
-            ? () =>
-                setCropPrompt({
-                  dataUrl: sourceDataUrl,
-                  subtitle: 'Select a different board or tighten the crop.',
-                })
-            : undefined,
-        });
+        setBanner(null);
       }
 
       if (settingsRef.current.autoRunEngine) {
@@ -270,12 +258,14 @@ export function App() {
       }
 
       try {
-        const result = await recognizeChessboardImage(source, {
+        const results = await recognizeAllChessboards(source, {
           preCropped: options.preCropped,
           defaultTurn: preferredTurnRef.current,
         });
 
-        if (!result) {
+        if (results.length === 0) {
+          setDetectedBoards([]);
+          setSelectedBoardIndex(0);
           if (options.offerCropOnMiss && previewUrl) {
             setCropPrompt({
               dataUrl: previewUrl,
@@ -301,7 +291,9 @@ export function App() {
           return;
         }
 
-        applyScanResult(result, previewUrl);
+        setDetectedBoards(results);
+        setSelectedBoardIndex(0);
+        applyScanResult(results[0], previewUrl);
       } catch (err) {
         setBanner({
           kind: 'error',
@@ -550,6 +542,8 @@ export function App() {
     if (!res.valid || !res.fen) {
       return res.error || 'Invalid FEN string.';
     }
+    setDetectedBoards([]);
+    setSelectedBoardIndex(0);
     setTimeline(createTimelineFromFen(res.fen));
     setBanner(null);
     return null;
@@ -560,9 +554,18 @@ export function App() {
     if (!res.timeline) {
       return res.error || 'Invalid PGN.';
     }
+    setDetectedBoards([]);
+    setSelectedBoardIndex(0);
     setTimeline(res.timeline);
     setBanner(null);
     return null;
+  };
+
+  const handleSelectDetectedBoard = (idx: number) => {
+    const chosen = detectedBoards[idx];
+    if (!chosen) return;
+    setSelectedBoardIndex(idx);
+    applyScanResult(chosen, lastSourceDataUrl ?? undefined);
   };
 
   const handleCopyFen = async () => {
@@ -689,6 +692,8 @@ export function App() {
             onSelectArea={() => triggerScan('select')}
             onCaptureScreen={() => triggerScan('screen')}
             onOpenStartPosition={() => {
+              setDetectedBoards([]);
+              setSelectedBoardIndex(0);
               setTimeline(createTimelineFromFen(START_FEN));
               setScannedBaseFen(START_FEN);
               setEditMode(true);
@@ -696,6 +701,30 @@ export function App() {
           />
         ) : (
           <>
+            {detectedBoards.length > 1 && (
+              <div className="vl-board-picker">
+                <label htmlFor="vl-board-select" className="vl-board-picker-label">
+                  {detectedBoards.length} boards found
+                </label>
+                <select
+                  id="vl-board-select"
+                  className="vl-board-picker-select"
+                  value={selectedBoardIndex}
+                  onChange={(e) => handleSelectDetectedBoard(Number(e.target.value))}
+                >
+                  {detectedBoards.map((board, idx) => {
+                    const pieceCount = board.placement.replace(/[^a-zA-Z]/g, '').length;
+                    const sideLabel = getFenTurn(board.fen) === 'w' ? 'White' : 'Black';
+                    return (
+                      <option key={`${idx}-${board.placement}`} value={idx}>
+                        Position {idx + 1} · {sideLabel} · {pieceCount} pieces
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
+            )}
+
             <div className="vl-card">
               <div className="vl-board-row">
                 <EvalBar
