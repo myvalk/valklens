@@ -33,10 +33,12 @@ export class StockfishController {
   private currentFen: string | null = null;
   private currentTurn: 'w' | 'b' = 'w';
   private multiPv = 2;
+  private appliedMultiPv: number | null = null;
   private targetDepth = 16;
   private infinite = false;
   private hashMb = 32;
-  private searchGen = 0;
+  private appliedHashMb: number | null = null;
+  private waitingForReadyBarrier = false;
 
   private state: EngineStatus = {
     ready: false,
@@ -92,6 +94,8 @@ export class StockfishController {
 
   private handleUciLine(line: string): void {
     if (line === 'uciok') {
+      this.appliedHashMb = this.hashMb;
+      this.appliedMultiPv = this.multiPv;
       this.worker?.postMessage(`setoption name Hash value ${this.hashMb}`);
       this.worker?.postMessage(`setoption name MultiPV value ${this.multiPv}`);
       this.worker?.postMessage('isready');
@@ -99,14 +103,16 @@ export class StockfishController {
     }
 
     if (line === 'readyok') {
+      this.waitingForReadyBarrier = false;
       this.emit({ ready: true, error: undefined });
-      if (this.currentFen) {
+      if (this.currentFen && this.state.running) {
         this.startCurrentSearch();
       }
       return;
     }
 
     if (line.startsWith('info ') && line.includes(' pv ') && line.includes(' score ')) {
+      if (this.waitingForReadyBarrier || !this.state.running) return;
       const parsed = this.parseInfoLine(line);
       if (!parsed) return;
 
@@ -124,6 +130,7 @@ export class StockfishController {
     }
 
     if (line.startsWith('bestmove ')) {
+      if (this.waitingForReadyBarrier) return;
       const move = line.split(/\s+/)[1];
       this.emit({
         running: false,
@@ -179,16 +186,9 @@ export class StockfishController {
     this.hashMb = nextHashMb;
 
     if (this.worker && this.state.ready && (pvChanged || hashChanged || limitChanged)) {
-      this.worker.postMessage('stop');
-      if (hashChanged) {
-        this.worker.postMessage(`setoption name Hash value ${this.hashMb}`);
-      }
-      if (pvChanged) {
-        this.worker.postMessage(`setoption name MultiPV value ${this.multiPv}`);
-      }
       if (this.currentFen && this.state.running) {
         this.emit({ lines: [], depth: 0, bestMove: undefined });
-        this.startCurrentSearch();
+        this.requestBarrierSearch();
       }
     }
   }
@@ -207,7 +207,6 @@ export class StockfishController {
 
     this.currentFen = fen;
     this.currentTurn = getFenTurn(fen);
-    this.searchGen++;
     this.emit({
       running: true,
       depth: 0,
@@ -218,19 +217,37 @@ export class StockfishController {
 
     this.ensureWorker();
     if (this.state.ready) {
-      this.startCurrentSearch();
+      this.requestBarrierSearch();
+    } else {
+      this.waitingForReadyBarrier = true;
     }
+  }
+
+  private requestBarrierSearch(): void {
+    if (!this.worker) return;
+    if (this.waitingForReadyBarrier) return;
+    this.waitingForReadyBarrier = true;
+    this.worker.postMessage('stop');
+    this.worker.postMessage('isready');
   }
 
   private startCurrentSearch(): void {
     if (!this.worker || !this.currentFen) return;
-    this.worker.postMessage('stop');
+    if (this.appliedHashMb !== this.hashMb) {
+      this.appliedHashMb = this.hashMb;
+      this.worker.postMessage(`setoption name Hash value ${this.hashMb}`);
+    }
+    if (this.appliedMultiPv !== this.multiPv) {
+      this.appliedMultiPv = this.multiPv;
+      this.worker.postMessage(`setoption name MultiPV value ${this.multiPv}`);
+    }
     this.worker.postMessage(`position fen ${this.currentFen}`);
     this.worker.postMessage(this.infinite ? 'go infinite' : `go depth ${this.targetDepth}`);
   }
 
   stop(): void {
     this.currentFen = null;
+    this.waitingForReadyBarrier = false;
     if (this.worker) {
       this.worker.postMessage('stop');
     }

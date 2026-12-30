@@ -44,12 +44,20 @@ public final class StockfishEngineService {
     private var engine: Engine?
     private var isStarting = false
     private var listenTask: Task<Void, Never>?
+
+    /// Desired FEN to search once any in-flight search finishes its stop/isready barrier.
     private var pendingFEN: String?
+    /// True between sending `stop` + `isready` and receiving `readyok`.
+    /// While true, all stale `info` and `bestmove` messages from the cancelled search are ignored.
+    private var waitingForReadyBarrier = false
+
     private var activeTurn: SideColor = .white
     private var multiPV: Int = 2
+    private var appliedMultiPV: Int?
     private var targetDepth: Int = 16
     private var infinite: Bool = false
     private var hashMB: Int = 32
+    private var appliedHashMB: Int?
 
     public init() {}
 
@@ -58,30 +66,20 @@ public final class StockfishEngineService {
         let clampedDepth = max(10, min(24, depth))
         let clampedHash = max(16, min(128, hashMB))
 
-        let pvChanged = clampedPV != self.multiPV
-        let hashChanged = clampedHash != self.hashMB
-        let limitChanged = clampedDepth != self.targetDepth || infinite != self.infinite
+        let changed =
+            clampedPV != self.multiPV ||
+            clampedDepth != self.targetDepth ||
+            infinite != self.infinite ||
+            clampedHash != self.hashMB
 
         self.multiPV = clampedPV
         self.targetDepth = clampedDepth
         self.infinite = infinite
         self.hashMB = clampedHash
 
-        if (pvChanged || hashChanged || limitChanged), let engine, isReady {
-            Task {
-                await engine.send(command: .stop)
-                if hashChanged {
-                    await engine.send(command: .setoption(id: "Hash", value: "\(clampedHash)"))
-                }
-                if pvChanged {
-                    await engine.send(command: .setoption(id: "MultiPV", value: "\(clampedPV)"))
-                }
-                if let fen = self.pendingFEN, self.isRunning {
-                    self.lines = []
-                    self.depth = 0
-                    await self.dispatchSearch(engine: engine, fen: fen)
-                }
-            }
+        if changed, let fen = pendingFEN, isRunning {
+            // Re-run search cleanly through the stop -> isready barrier
+            requestBarrierSearch(fen: fen)
         }
     }
 
@@ -102,16 +100,14 @@ public final class StockfishEngineService {
         }
 
         error = nil
-        pendingFEN = fen
         activeTurn = pos.turn
+        pendingFEN = fen
         depth = 0
         lines = []
         isRunning = true
 
-        if let engine, isReady {
-            Task {
-                await dispatchSearch(engine: engine, fen: fen)
-            }
+        if isReady {
+            requestBarrierSearch(fen: fen)
         } else {
             startEngineIfNeeded()
         }
@@ -120,6 +116,7 @@ public final class StockfishEngineService {
     public func stop() {
         pendingFEN = nil
         isRunning = false
+        waitingForReadyBarrier = false
         guard let engine, isReady else { return }
         Task {
             await engine.send(command: .stop)
@@ -128,6 +125,7 @@ public final class StockfishEngineService {
 
     public func shutdown() {
         pendingFEN = nil
+        waitingForReadyBarrier = false
         listenTask?.cancel()
         listenTask = nil
         let old = engine
@@ -135,6 +133,8 @@ public final class StockfishEngineService {
         isReady = false
         isStarting = false
         isRunning = false
+        appliedHashMB = nil
+        appliedMultiPV = nil
         Task {
             await old?.stop()
         }
@@ -143,20 +143,22 @@ public final class StockfishEngineService {
     private func startEngineIfNeeded() {
         guard !isStarting && !isReady else { return }
         isStarting = true
+        waitingForReadyBarrier = true
 
         let sf = Engine(type: .stockfish)
         self.engine = sf
 
         listenTask?.cancel()
         listenTask = Task { [weak self] in
-            // Start the engine setup handshake; performInitialSetup runs inside ChessKitEngine
-            // right before `.readyok` is yielded on `responseStream`.
+            // ChessKitEngine runs `uci -> uciok -> isready -> readyok` and invokes
+            // performInitialSetup immediately before yielding `.readyok` on responseStream.
             await sf.start(multipv: self?.multiPV ?? 2)
 
             guard let stream = await sf.responseStream else {
                 await MainActor.run {
                     self?.isStarting = false
                     self?.isRunning = false
+                    self?.waitingForReadyBarrier = false
                     self?.error = "Failed to open Stockfish response stream."
                 }
                 return
@@ -169,11 +171,35 @@ public final class StockfishEngineService {
         }
     }
 
-    private func dispatchSearch(engine: Engine, fen: String) async {
+    private func requestBarrierSearch(fen: String) {
+        pendingFEN = fen
+        depth = 0
+        lines = []
+        isRunning = true
+
+        guard let engine, isReady else { return }
+        // If a barrier is already in flight, updating pendingFEN is enough:
+        // when `.readyok` arrives it will start searching the latest pendingFEN.
+        if waitingForReadyBarrier { return }
+
+        waitingForReadyBarrier = true
+        Task {
+            guard await engine.isRunning else { return }
+            await engine.send(command: .stop)
+            await engine.send(command: .isready)
+        }
+    }
+
+    private func startSearchNow(engine: Engine, fen: String) async {
         guard await engine.isRunning else { return }
-        await engine.send(command: .stop)
-        await engine.send(command: .setoption(id: "Hash", value: "\(hashMB)"))
-        await engine.send(command: .setoption(id: "MultiPV", value: "\(multiPV)"))
+        if appliedHashMB != hashMB {
+            appliedHashMB = hashMB
+            await engine.send(command: .setoption(id: "Hash", value: "\(hashMB)"))
+        }
+        if appliedMultiPV != multiPV {
+            appliedMultiPV = multiPV
+            await engine.send(command: .setoption(id: "MultiPV", value: "\(multiPV)"))
+        }
         await engine.send(command: .position(.fen(fen)))
         if infinite {
             await engine.send(command: .go(infinite: true))
@@ -185,20 +211,22 @@ public final class StockfishEngineService {
     private func handle(_ response: EngineResponse, engine: Engine) {
         switch response {
         case .readyok:
-            // ChessKitEngine runs performInitialSetup (setting isRunning = true, EvalFile, Threads, MultiPV)
-            // immediately before yielding `.readyok`.
             if !isReady {
                 isReady = true
                 isStarting = false
-                if let fen = pendingFEN {
-                    Task {
-                        await dispatchSearch(engine: engine, fen: fen)
-                    }
+            }
+            // The previous search (if any) has completely stopped and flushed its bestmove.
+            waitingForReadyBarrier = false
+            if isRunning, let fen = pendingFEN {
+                Task {
+                    await startSearchNow(engine: engine, fen: fen)
                 }
             }
 
         case .info(let info):
-            guard isRunning, let score = info.score, let pv = info.pv, !pv.isEmpty else { return }
+            // Ignore trailing info packets from a cancelled previous search
+            guard isRunning, !waitingForReadyBarrier else { return }
+            guard let score = info.score, let pv = info.pv, !pv.isEmpty else { return }
             let d = info.depth ?? depth
             let mpv = info.multipv ?? 1
             let sign = activeTurn == .white ? 1 : -1
@@ -230,7 +258,10 @@ public final class StockfishEngineService {
             depth = max(depth, d)
 
         case .bestmove:
-            isRunning = false
+            // Only mark search complete if we aren't waiting for a stop/isready barrier
+            if !waitingForReadyBarrier {
+                isRunning = false
+            }
 
         default:
             break
