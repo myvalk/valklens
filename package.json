@@ -1,0 +1,19 @@
+{
+  "name": "valklens",
+  "version": "0.1.0",
+  "private": true,
+  "workspaces": [
+    "packages/*",
+    "apps/chrome-extension"
+  ],
+  "scripts": {
+    "build": "npm run build -w @valklens/core && npm run build -w @valklens/chrome-extension",
+    "dev": "npm run dev -w @valklens/chrome-extension",
+    "test": "vitest run",
+    "typecheck": "npm run typecheck -w @valklens/core && npm run typecheck -w @valklens/chrome-extension"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.3",
+    "vitest": "^3.0.7"
+  }
+}

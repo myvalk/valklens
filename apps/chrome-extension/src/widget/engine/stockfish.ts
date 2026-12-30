@@ -1,0 +1,250 @@
+import { getFenTurn, hasBothKings } from '@valklens/core';
+
+export interface EngineLine {
+  multipv: number;
+  depth: number;
+  /** Score normalized from White's perspective (+ = White better, - = Black better). */
+  scoreType: 'cp' | 'mate';
+  scoreValue: number;
+  pv: string[];
+}
+
+export interface EngineStatus {
+  ready: boolean;
+  running: boolean;
+  depth: number;
+  lines: EngineLine[];
+  bestMove?: string;
+  error?: string;
+}
+
+type StatusListener = (status: EngineStatus) => void;
+
+function resolveEngineUrl(): string {
+  if (typeof chrome !== 'undefined' && chrome.runtime?.getURL) {
+    return chrome.runtime.getURL('engine/stockfish.js');
+  }
+  return new URL('engine/stockfish.js', window.location.href).href;
+}
+
+export class StockfishController {
+  private worker: Worker | null = null;
+  private listeners = new Set<StatusListener>();
+  private currentFen: string | null = null;
+  private currentTurn: 'w' | 'b' = 'w';
+  private multiPv = 2;
+  private targetDepth = 18;
+  private searchGen = 0;
+
+  private state: EngineStatus = {
+    ready: false,
+    running: false,
+    depth: 0,
+    lines: [],
+  };
+
+  subscribe(listener: StatusListener): () => void {
+    this.listeners.add(listener);
+    listener(this.state);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  private emit(patch: Partial<EngineStatus>): void {
+    this.state = { ...this.state, ...patch };
+    for (const listener of this.listeners) {
+      listener(this.state);
+    }
+  }
+
+  private ensureWorker(): void {
+    if (this.worker) return;
+    try {
+      const worker = new Worker(resolveEngineUrl());
+      this.worker = worker;
+
+      worker.onmessage = (event: MessageEvent<string>) => {
+        const line = typeof event.data === 'string' ? event.data.trim() : '';
+        if (!line) return;
+        this.handleUciLine(line);
+      };
+
+      worker.onerror = (err) => {
+        this.emit({
+          running: false,
+          ready: false,
+          error: err.message || 'Stockfish worker error.',
+        });
+      };
+
+      worker.postMessage('uci');
+    } catch (err) {
+      this.emit({
+        running: false,
+        ready: false,
+        error: err instanceof Error ? err.message : 'Failed to start Stockfish WASM.',
+      });
+    }
+  }
+
+  private handleUciLine(line: string): void {
+    if (line === 'uciok') {
+      this.worker?.postMessage(`setoption name MultiPV value ${this.multiPv}`);
+      this.worker?.postMessage('isready');
+      return;
+    }
+
+    if (line === 'readyok') {
+      this.emit({ ready: true, error: undefined });
+      if (this.currentFen) {
+        this.startCurrentSearch();
+      }
+      return;
+    }
+
+    if (line.startsWith('info ') && line.includes(' pv ') && line.includes(' score ')) {
+      const parsed = this.parseInfoLine(line);
+      if (!parsed) return;
+
+      const updated = this.state.lines
+        .filter((l) => l.multipv !== parsed.multipv)
+        .concat(parsed)
+        .sort((a, b) => a.multipv - b.multipv);
+
+      this.emit({
+        depth: Math.max(this.state.depth, parsed.depth),
+        lines: updated,
+        bestMove: updated[0]?.pv[0] ?? this.state.bestMove,
+      });
+      return;
+    }
+
+    if (line.startsWith('bestmove ')) {
+      const move = line.split(/\s+/)[1];
+      this.emit({
+        running: false,
+        bestMove: move && move !== '(none)' ? move : this.state.bestMove,
+      });
+    }
+  }
+
+  private parseInfoLine(line: string): EngineLine | null {
+    const depthMatch = /\bdepth (\d+)/.exec(line);
+    const multipvMatch = /\bmultipv (\d+)/.exec(line);
+    const scoreMatch = /\bscore (cp|mate) (-?\d+)/.exec(line);
+    const pvIndex = line.indexOf(' pv ');
+    if (!depthMatch || !scoreMatch || pvIndex === -1) return null;
+
+    const depth = Number(depthMatch[1]);
+    const multipv = multipvMatch ? Number(multipvMatch[1]) : 1;
+    const scoreType = scoreMatch[1] as 'cp' | 'mate';
+    const rawScore = Number(scoreMatch[2]);
+    // Stockfish reports score from side-to-move perspective; normalize to White perspective
+    const sign = this.currentTurn === 'w' ? 1 : -1;
+    const scoreValue = rawScore * sign;
+    const pv = line
+      .slice(pvIndex + 4)
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean);
+
+    return { multipv, depth, scoreType, scoreValue, pv };
+  }
+
+  configure(options: { multiPv?: number; depth?: number }): void {
+    const prevMultiPv = this.multiPv;
+    if (options.multiPv) this.multiPv = Math.max(1, Math.min(3, options.multiPv));
+    if (options.depth) this.targetDepth = Math.max(8, Math.min(24, options.depth));
+
+    if (this.worker && this.state.ready && prevMultiPv !== this.multiPv) {
+      this.worker.postMessage('stop');
+      this.worker.postMessage(`setoption name MultiPV value ${this.multiPv}`);
+      if (this.currentFen && this.state.running) {
+        this.startCurrentSearch();
+      }
+    }
+  }
+
+  analyze(fen: string): void {
+    if (!hasBothKings(fen)) {
+      this.stop();
+      this.emit({
+        lines: [],
+        depth: 0,
+        bestMove: undefined,
+        error: 'Both kings must be on the board to run Stockfish.',
+      });
+      return;
+    }
+
+    this.currentFen = fen;
+    this.currentTurn = getFenTurn(fen);
+    this.searchGen++;
+    this.emit({
+      running: true,
+      depth: 0,
+      lines: [],
+      bestMove: undefined,
+      error: undefined,
+    });
+
+    this.ensureWorker();
+    if (this.state.ready) {
+      this.startCurrentSearch();
+    }
+  }
+
+  private startCurrentSearch(): void {
+    if (!this.worker || !this.currentFen) return;
+    this.worker.postMessage('stop');
+    this.worker.postMessage(`position fen ${this.currentFen}`);
+    this.worker.postMessage(`go depth ${this.targetDepth}`);
+  }
+
+  stop(): void {
+    this.currentFen = null;
+    if (this.worker) {
+      this.worker.postMessage('stop');
+    }
+    this.emit({ running: false });
+  }
+
+  terminate(): void {
+    if (this.worker) {
+      this.worker.terminate();
+      this.worker = null;
+    }
+    this.currentFen = null;
+    this.emit({
+      ready: false,
+      running: false,
+      depth: 0,
+      lines: [],
+      bestMove: undefined,
+    });
+  }
+}
+
+export function formatEvalScore(line?: EngineLine): string {
+  if (!line) return '0.0';
+  if (line.scoreType === 'mate') {
+    const sign = line.scoreValue >= 0 ? '+' : '-';
+    return `${sign}M${Math.abs(line.scoreValue)}`;
+  }
+  const pawns = line.scoreValue / 100;
+  const sign = pawns > 0 ? '+' : '';
+  return `${sign}${pawns.toFixed(1)}`;
+}
+
+/** Returns White's bar percentage in [5, 95] for smooth eval bar rendering. */
+export function evalToWhitePercent(line?: EngineLine): number {
+  if (!line) return 50;
+  if (line.scoreType === 'mate') {
+    return line.scoreValue > 0 ? 97 : 3;
+  }
+  const cp = Math.max(-1200, Math.min(1200, line.scoreValue));
+  // Smooth sigmoid win-probability curve
+  const pct = 50 + 50 * (2 / (1 + Math.exp(-0.0038 * cp)) - 1);
+  return Math.max(4, Math.min(96, pct));
+}

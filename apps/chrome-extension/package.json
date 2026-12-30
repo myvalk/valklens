@@ -1,0 +1,33 @@
+{
+  "name": "@valklens/chrome-extension",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "prepare:assets": "node scripts/copy-assets.mjs",
+    "dev": "npm run prepare:assets && vite build --watch",
+    "build": "npm run prepare:assets && vite build && vite build --config vite.content.config.ts && vite build --config vite.background.config.ts && node scripts/finalize-dist.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@fontsource/fraunces": "^6.0.2",
+    "@fontsource/jetbrains-mono": "^6.0.1",
+    "@fontsource/plus-jakarta-sans": "^6.0.1",
+    "@scoriiu/fenshot": "latest",
+    "@valklens/core": "0.1.0",
+    "chess.js": "^1.1.0",
+    "chessground": "^9.1.1",
+    "lucide-react": "^0.475.0",
+    "onnxruntime-web": "^1.21.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "stockfish": "latest"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.0.303",
+    "@types/react": "^19.0.10",
+    "@types/react-dom": "^19.0.4",
+    "@vitejs/plugin-react": "^4.3.4",
+    "vite": "^6.2.0"
+  }
+}

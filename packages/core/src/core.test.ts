@@ -1,0 +1,101 @@
+import { describe, expect, it } from 'vitest';
+import {
+  START_FEN,
+  createTimelineFromFen,
+  fenToPieceMap,
+  getChessComAnalysisUrl,
+  getCurrentFen,
+  getLichessAnalysisUrl,
+  hasBothKings,
+  inferCastlingRights,
+  loadTimelineFromPgn,
+  normalizeFen,
+  pieceMapToFen,
+  playMoveOnTimeline,
+  rotateFen180,
+  setFenTurn,
+  timelineToPgn,
+  uciLineToSan,
+  validateAndNormalizeFen,
+} from './index.js';
+
+describe('@valklens/core FEN utilities', () => {
+  it('normalizes bare piece placement with inferred castling rights', () => {
+    const fen = normalizeFen('rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR', 'b');
+    expect(fen).toBe('rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1');
+  });
+
+  it('infers partial castling rights when king/rook moved', () => {
+    expect(inferCastlingRights('rnbq1rk1/pppppppp/8/8/8/8/PPPPPPPP/R3K2R')).toBe('KQ');
+  });
+
+  it('flips side to move cleanly and clears en passant', () => {
+    const fen = 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1';
+    expect(setFenTurn(fen, 'w')).toBe(
+      'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 1'
+    );
+  });
+
+  it('rotates a board placement 180 degrees', () => {
+    const inverted = 'RNBKQBNR/PPPPPPPP/8/8/8/8/pppppppp/rnbkqbnr w - - 0 1';
+    expect(rotateFen180(inverted)).toBe(START_FEN);
+  });
+
+  it('round-trips FEN <-> piece map for board editing', () => {
+    const map = fenToPieceMap(START_FEN);
+    expect(map.get('e1')).toEqual({ color: 'white', role: 'king' });
+    expect(map.get('d8')).toEqual({ color: 'black', role: 'queen' });
+    map.delete('e2');
+    map.set('e4', { color: 'white', role: 'pawn' });
+    const next = pieceMapToFen(map, 'b', 'KQkq');
+    expect(next).toBe('rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1');
+  });
+
+  it('validates FENs and rejects malformed ones', () => {
+    expect(validateAndNormalizeFen('8/8/8/8/8/8/8/K6k').valid).toBe(true);
+    expect(validateAndNormalizeFen('not-a-fen').valid).toBe(false);
+    expect(hasBothKings(START_FEN)).toBe(true);
+    expect(hasBothKings('8/8/8/8/8/8/8/K7 w - - 0 1')).toBe(false);
+  });
+});
+
+describe('@valklens/core PGN & timeline', () => {
+  it('plays legal moves and generates PGN with SetUp/FEN headers', () => {
+    const baseFen = 'rnb1k1nr/ppp1pp1p/6p1/3q4/5P2/2P2N2/P1PP2PP/R1BQKB1R b KQkq - 0 1';
+    let tl = createTimelineFromFen(baseFen);
+    tl = playMoveOnTimeline(tl, 'd5', 'e4')!;
+    expect(tl).not.toBeNull();
+    expect(tl.moves[0].san).toBe('Qe4+');
+    expect(getCurrentFen(tl)).toContain(' w ');
+
+    const pgn = timelineToPgn(tl);
+    expect(pgn).toContain('[SetUp "1"]');
+    expect(pgn).toContain(`[FEN "${baseFen}"]`);
+    expect(pgn).toContain('1... Qe4+');
+
+    const reloaded = loadTimelineFromPgn(pgn);
+    expect(reloaded.error).toBeUndefined();
+    expect(reloaded.timeline?.moves.length).toBe(1);
+    expect(reloaded.timeline?.moves[0].san).toBe('Qe4+');
+  });
+
+  it('converts UCI lines to SAN', () => {
+    expect(uciLineToSan(START_FEN, ['e2e4', 'e7e5', 'g1f3'])).toEqual([
+      'e4',
+      'e5',
+      'Nf3',
+    ]);
+  });
+});
+
+describe('@valklens/core export URLs', () => {
+  it('builds Lichess and Chess.com analysis URLs', () => {
+    expect(getLichessAnalysisUrl(START_FEN, 'black')).toBe(
+      'https://lichess.org/analysis/standard/rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR_w_KQkq_-_0_1?color=black'
+    );
+    expect(getChessComAnalysisUrl(START_FEN, 'black')).toContain(
+      'https://www.chess.com/analysis?fen='
+    );
+    expect(getChessComAnalysisUrl(START_FEN, 'black')).toContain('flip=true');
+  });
+});
