@@ -74,25 +74,14 @@ public final class ChessTileRecognizer: @unchecked Sendable {
         func classifyTiles(_ gray: GrayImage, corners: BoardCorners) throws -> TilePrediction {
             let tiles = ChessboardDetector.extractTiles(gray, corners: corners)
             let array = try MLMultiArray(shape: [64, 1024], dataType: .float32)
-            let ptr = array.dataPointer.assumingMemoryBound(to: Float.self)
-            tiles.withUnsafeBufferPointer { buf in
-                guard let base = buf.baseAddress else { return }
-                ptr.update(from: base, count: 64 * 1024)
-            }
+            Self.writeTiles(tiles, into: array)
             let input = try MLDictionaryFeatureProvider(dictionary: ["tiles": MLFeatureValue(multiArray: array)])
             let output = try model.prediction(from: input)
             guard let outFeature = output.featureValue(for: "probs")?.multiArrayValue else {
                 throw RecognizerError.invalidOutput
             }
 
-            let count = 64 * 13
-            var probs = [Float](repeating: 0, count: count)
-            if outFeature.dataType == .float32 {
-                let outPtr = outFeature.dataPointer.assumingMemoryBound(to: Float.self)
-                for i in 0..<count { probs[i] = outPtr[i] }
-            } else {
-                for i in 0..<count { probs[i] = outFeature[i].floatValue }
-            }
+            let probs = try Self.readProbs(from: outFeature)
             return ChessboardDetector.probsToPlacement(probs)
         }
 
@@ -170,5 +159,92 @@ public final class ChessTileRecognizer: @unchecked Sendable {
         return rgba.withUnsafeBufferPointer { buf in
             ChessboardDetector.rgbaToGray(buf.baseAddress!, width: cw, height: ch)
         }
+    }
+
+    /// Writes [64, 1024] Float tiles respecting MLMultiArray strides and IOSurface locking.
+    static func writeTiles(_ tiles: [Float], into array: MLMultiArray) {
+        array.withUnsafeMutableBytes { rawBuf, strides in
+            guard let dst = rawBuf.baseAddress?.assumingMemoryBound(to: Float.self),
+                  strides.count >= 2 else { return }
+            let rowStride = strides[0]
+            let colStride = strides[1]
+            tiles.withUnsafeBufferPointer { src in
+                guard let srcBase = src.baseAddress else { return }
+                if colStride == 1 {
+                    for tile in 0..<64 {
+                        (dst + tile * rowStride).update(from: srcBase + tile * 1024, count: 1024)
+                    }
+                } else {
+                    for tile in 0..<64 {
+                        let dstRow = tile * rowStride
+                        let srcRow = tile * 1024
+                        for j in 0..<1024 {
+                            dst[dstRow + j * colStride] = srcBase[srcRow + j]
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Reads [64, 13] class probabilities respecting padded row strides (common on iPhone ANE/GPU)
+    /// and synchronizing IOSurface-backed Core ML output buffers via `withUnsafeBytes`.
+    static func readProbs(from outFeature: MLMultiArray) throws -> [Float] {
+        guard outFeature.shape.count == 2,
+              outFeature.shape[0].intValue == 64,
+              outFeature.shape[1].intValue == 13,
+              outFeature.strides.count == 2 else {
+            throw RecognizerError.invalidOutput
+        }
+        let rowStride = outFeature.strides[0].intValue
+        let colStride = outFeature.strides[1].intValue
+        var probs = [Float](repeating: 0, count: 64 * 13)
+
+        switch outFeature.dataType {
+        case .float32:
+            outFeature.withUnsafeBytes { rawBuf in
+                guard let ptr = rawBuf.baseAddress?.assumingMemoryBound(to: Float.self) else { return }
+                for tile in 0..<64 {
+                    let srcRow = tile * rowStride
+                    let dstRow = tile * 13
+                    for c in 0..<13 {
+                        probs[dstRow + c] = ptr[srcRow + c * colStride]
+                    }
+                }
+            }
+        #if arch(arm64)
+        case .float16:
+            outFeature.withUnsafeBytes { rawBuf in
+                guard let ptr = rawBuf.baseAddress?.assumingMemoryBound(to: Float16.self) else { return }
+                for tile in 0..<64 {
+                    let srcRow = tile * rowStride
+                    let dstRow = tile * 13
+                    for c in 0..<13 {
+                        probs[dstRow + c] = Float(ptr[srcRow + c * colStride])
+                    }
+                }
+            }
+        #endif
+        case .double:
+            outFeature.withUnsafeBytes { rawBuf in
+                guard let ptr = rawBuf.baseAddress?.assumingMemoryBound(to: Double.self) else { return }
+                for tile in 0..<64 {
+                    let srcRow = tile * rowStride
+                    let dstRow = tile * 13
+                    for c in 0..<13 {
+                        probs[dstRow + c] = Float(ptr[srcRow + c * colStride])
+                    }
+                }
+            }
+        default:
+            for tile in 0..<64 {
+                let dstRow = tile * 13
+                let tileNum = NSNumber(value: tile)
+                for c in 0..<13 {
+                    probs[dstRow + c] = outFeature[[tileNum, NSNumber(value: c)]].floatValue
+                }
+            }
+        }
+        return probs
     }
 }

@@ -1,5 +1,6 @@
 import XCTest
 import CoreGraphics
+import CoreML
 import ImageIO
 @testable import ValkLensCore
 
@@ -97,5 +98,39 @@ final class ValkLensCoreTests: XCTestCase {
                 XCTAssertEqual(realResult.placement, expected)
             }
         }
+    }
+
+    func testReadProbsRespectsPaddedRowStrides() throws {
+        // Simulate Apple Neural Engine / GPU padded row stride (16 elements per 13-class row)
+        let paddedStride = 16
+        let buffer = UnsafeMutablePointer<Float>.allocate(capacity: 64 * paddedStride)
+        buffer.initialize(repeating: 0, count: 64 * paddedStride)
+        defer { buffer.deallocate() }
+
+        // Put high probability on class 0 ('1' = empty) for all squares except:
+        // tile 0 (a1) -> class 3 ('R'), tile 63 (h8) -> class 7 ('k')
+        for tile in 0..<64 {
+            let cls: Int
+            if tile == 0 { cls = 3 }       // 'R' on a1
+            else if tile == 63 { cls = 7 } // 'k' on h8
+            else { cls = 0 }               // empty
+            buffer[tile * paddedStride + cls] = 0.99
+            // Fill padding slots with huge bogus values to ensure they are never read
+            buffer[tile * paddedStride + 13] = 999.0
+            buffer[tile * paddedStride + 14] = 999.0
+            buffer[tile * paddedStride + 15] = 999.0
+        }
+
+        let stridedArray = try MLMultiArray(
+            dataPointer: UnsafeMutableRawPointer(buffer),
+            shape: [64, 13],
+            dataType: .float32,
+            strides: [NSNumber(value: paddedStride), 1]
+        )
+
+        let probs = try ChessTileRecognizer.readProbs(from: stridedArray)
+        let pred = ChessboardDetector.probsToPlacement(probs)
+        XCTAssertEqual(pred.placement, "7k/8/8/8/8/8/8/R7")
+        XCTAssertGreaterThan(pred.minConfidence, 0.98)
     }
 }
