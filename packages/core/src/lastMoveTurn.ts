@@ -59,6 +59,24 @@ function rgbDist(
   return Math.sqrt(dr * dr + dg * dg + db * db);
 }
 
+function rgbToHue(r: number, g: number, b: number): number {
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const d = max - min;
+  if (d < 1e-6) return 0;
+  let h = 0;
+  if (max === r) h = ((g - b) / d) % 6;
+  else if (max === g) h = (b - r) / d + 2;
+  else h = (r - g) / d + 4;
+  h *= 60;
+  return h < 0 ? h + 360 : h;
+}
+
+function hueDiff(h1: number, h2: number): number {
+  const d = Math.abs(h1 - h2) % 360;
+  return d > 180 ? 360 - d : d;
+}
+
 function pieceColor(ch: string): SideColor {
   return ch === ch.toUpperCase() ? 'w' : 'b';
 }
@@ -150,41 +168,103 @@ function inferCastlingFromEmptyPair(
 }
 
 /**
- * Determines whether a chromatic arrow spanning screen squares `a` and `b`
- * points from `a -> b` ('aToB') or `b -> a` ('bToA') by measuring perpendicular
- * cross-section width along the axis from `a`'s center to `b`'s center.
+ * Pass 2: Detects a vivid non-board move arrow (orthogonal, diagonal, or knight) by
+ * filtering out board hues & outer frame borders, fitting the principal axis (PCA) of the
+ * arrow pixel blob to locate exact tail/tip squares, and measuring cross-section width to
+ * distinguish last-move arrows (empty -> occupied) from suggestion arrows (occupied -> empty).
  */
-function detectArrowDirection(
+function inferTurnFromMoveArrow(
   img: RgbaImageBuffer,
   corners: BoardCornerRect,
-  a: SquareSample,
-  b: SquareSample,
+  grid: (string | null)[][],
+  orientation: Orientation,
   medLight: [number, number, number],
   medDark: [number, number, number]
-): 'aToB' | 'bToA' | null {
-  const sqW = (corners.x1 - corners.x0) / 8;
-  const sqH = (corners.y1 - corners.y0) / 8;
-  const ax = corners.x0 + (a.sc + 0.5) * sqW;
-  const ay = corners.y0 + (a.sr + 0.5) * sqH;
-  const bx = corners.x0 + (b.sc + 0.5) * sqW;
-  const by = corners.y0 + (b.sr + 0.5) * sqH;
-  const len = Math.hypot(bx - ax, by - ay);
-  if (len < 8) return null;
+): SideColor | null {
+  const bw = corners.x1 - corners.x0;
+  const bh = corners.y1 - corners.y0;
+  const sqW = bw / 8;
+  const sqH = bh / 8;
 
-  const ux = (bx - ax) / len;
-  const uy = (by - ay) / len;
+  const darkSat = Math.max(...medDark) - Math.min(...medDark);
+  const darkHue = rgbToHue(medDark[0], medDark[1], medDark[2]);
+  const lightSat = Math.max(...medLight) - Math.min(...medLight);
+  const lightHue = rgbToHue(medLight[0], medLight[1], medLight[2]);
+
+  // Sample board interior on a 128x128 grid, inset 2.5% from the outer board frame
+  const N = 128;
+  const insetX = bw * 0.025;
+  const insetY = bh * 0.025;
+  const pts: { col: number; row: number }[] = [];
+
+  for (let iy = 0; iy < N; iy++) {
+    const py = Math.min(
+      img.height - 1,
+      Math.max(0, Math.round(corners.y0 + insetY + (iy / (N - 1)) * (bh - 2 * insetY)))
+    );
+    const rowOff = py * img.width;
+    for (let ix = 0; ix < N; ix++) {
+      const px = Math.min(
+        img.width - 1,
+        Math.max(0, Math.round(corners.x0 + insetX + (ix / (N - 1)) * (bw - 2 * insetX)))
+      );
+      const off = (rowOff + px) * 4;
+      const r = img.rgba[off];
+      const g = img.rgba[off + 1];
+      const b = img.rgba[off + 2];
+      const sat = Math.max(r, g, b) - Math.min(r, g, b);
+      if (sat < 65) continue;
+      if (
+        rgbDist(r, g, b, medLight[0], medLight[1], medLight[2]) < 50 ||
+        rgbDist(r, g, b, medDark[0], medDark[1], medDark[2]) < 50
+      ) {
+        continue;
+      }
+      const hu = rgbToHue(r, g, b);
+      if (darkSat >= 25 && hueDiff(hu, darkHue) < 22) continue;
+      if (lightSat >= 25 && hueDiff(hu, lightHue) < 22) continue;
+      pts.push({ col: (px - corners.x0) / sqW, row: (py - corners.y0) / sqH });
+    }
+  }
+
+  if (pts.length < 20 || pts.length > 2500) return null;
+
+  // Principal axis via 2D covariance (PCA)
+  let mx = 0;
+  let my = 0;
+  for (const p of pts) {
+    mx += p.col;
+    my += p.row;
+  }
+  mx /= pts.length;
+  my /= pts.length;
+
+  let sxx = 0;
+  let syy = 0;
+  let sxy = 0;
+  for (const p of pts) {
+    const dx = p.col - mx;
+    const dy = p.row - my;
+    sxx += dx * dx;
+    syy += dy * dy;
+    sxy += dx * dy;
+  }
+
+  const angle = 0.5 * Math.atan2(2 * sxy, sxx - syy);
+  const ux = Math.cos(angle);
+  const uy = Math.sin(angle);
   const vx = -uy;
   const vy = ux;
 
-  const minSc = Math.min(a.sc, b.sc);
-  const maxSc = Math.max(a.sc, b.sc);
-  const minSr = Math.min(a.sr, b.sr);
-  const maxSr = Math.max(a.sr, b.sr);
-
-  const x0 = Math.max(0, Math.floor(corners.x0 + minSc * sqW));
-  const x1 = Math.min(img.width, Math.ceil(corners.x0 + (maxSc + 1) * sqW));
-  const y0 = Math.max(0, Math.floor(corners.y0 + minSr * sqH));
-  const y1 = Math.min(img.height, Math.ceil(corners.y0 + (maxSr + 1) * sqH));
+  let minP = Infinity;
+  let maxP = -Infinity;
+  for (const p of pts) {
+    const pr = (p.col - mx) * ux + (p.row - my) * uy;
+    if (pr < minP) minP = pr;
+    if (pr > maxP) maxP = p.col !== undefined ? pr : pr;
+  }
+  const span = maxP - minP;
+  if (span < 0.55) return null;
 
   const NUM_BINS = 10;
   const bins = Array.from({ length: NUM_BINS }, () => ({
@@ -193,58 +273,85 @@ function detectArrowDirection(
     count: 0,
   }));
 
-  const step = Math.max(1, Math.round(Math.min(sqW, sqH) / 48));
-  for (let py = y0; py < y1; py += step) {
-    const rowOff = py * img.width;
-    for (let px = x0; px < x1; px += step) {
-      const off = (rowOff + px) * 4;
-      const r = img.rgba[off];
-      const g = img.rgba[off + 1];
-      const bl = img.rgba[off + 2];
-      const sat = Math.max(r, g, bl) - Math.min(r, g, bl);
-      if (
-        sat >= 55 &&
-        rgbDist(r, g, bl, medLight[0], medLight[1], medLight[2]) >= 45 &&
-        rgbDist(r, g, bl, medDark[0], medDark[1], medDark[2]) >= 45
-      ) {
-        const proj = ((px - ax) * ux + (py - ay) * uy) / len;
-        if (proj < -0.15 || proj > 1.15) continue;
-        const bi = Math.max(0, Math.min(NUM_BINS - 1, Math.floor(proj * NUM_BINS)));
-        const perp = (px - ax) * vx + (py - ay) * vy;
-        const bin = bins[bi];
-        bin.count++;
-        if (perp < bin.minV) bin.minV = perp;
-        if (perp > bin.maxV) bin.maxV = perp;
-      }
-    }
+  for (const p of pts) {
+    const pr = ((p.col - mx) * ux + (p.row - my) * uy - minP) / span;
+    const perp = (p.col - mx) * vx + (p.row - my) * vy;
+    const bi = Math.max(0, Math.min(NUM_BINS - 1, Math.floor(pr * NUM_BINS)));
+    const bin = bins[bi];
+    bin.count++;
+    if (perp < bin.minV) bin.minV = perp;
+    if (perp > bin.maxV) bin.maxV = perp;
   }
 
   let first = -1;
   let last = -1;
   let peak = -1;
   let maxW = 0;
+  const widths = new Array<number>(NUM_BINS).fill(0);
   for (let i = 0; i < NUM_BINS; i++) {
-    if (bins[i].count >= 3) {
+    if (bins[i].count >= 2) {
+      const width = bins[i].maxV - bins[i].minV;
+      widths[i] = width;
       if (first === -1) first = i;
       last = i;
-      const width = bins[i].maxV - bins[i].minV;
       if (width > maxW) {
         maxW = width;
         peak = i;
       }
     }
   }
-  if (first === -1 || last - first < 2 || maxW <= 0) return null;
+  if (first === -1 || last - first < 3 || maxW < 0.25 || maxW > 0.85) return null;
 
-  const firstW = bins[first].maxV - bins[first].minV;
-  const lastW = bins[last].maxV - bins[last].minV;
-  if (lastW < firstW * 0.85) return 'aToB';
-  if (firstW < lastW * 0.85) return 'bToA';
+  // Locate start and end squares (pulling slightly inward by 0.05 sq to stay cleanly inside endpoint squares)
+  const startCol = Math.floor(mx + ux * (minP + 0.05));
+  const startRow = Math.floor(my + uy * (minP + 0.05));
+  const endCol = Math.floor(mx + ux * (maxP - 0.05));
+  const endRow = Math.floor(my + uy * (maxP - 0.05));
+  if (
+    startCol < 0 || startCol > 7 || startRow < 0 || startRow > 7 ||
+    endCol < 0 || endCol > 7 || endRow < 0 || endRow > 7
+  ) {
+    return null;
+  }
+  if (startCol === endCol && startRow === endRow) return null;
 
-  const distToEnd = last - peak;
-  const distToStart = peak - first;
-  if (distToEnd < distToStart) return 'aToB';
-  if (distToStart < distToEnd) return 'bToA';
+  // Determine arrowhead direction (start -> end vs end -> start)
+  const firstW = widths[first];
+  const lastW = widths[last];
+  let arrowPointsStartToEnd: boolean;
+  if (lastW < firstW * 0.88) {
+    arrowPointsStartToEnd = true;
+  } else if (firstW < lastW * 0.88) {
+    arrowPointsStartToEnd = false;
+  } else {
+    arrowPointsStartToEnd = last - peak < peak - first;
+  }
+
+  const tailSr = arrowPointsStartToEnd ? startRow : endRow;
+  const tailSc = arrowPointsStartToEnd ? startCol : endCol;
+  const tipSr = arrowPointsStartToEnd ? endRow : startRow;
+  const tipSc = arrowPointsStartToEnd ? endCol : startCol;
+
+  const tailBr = orientation === 'white' ? tailSr : 7 - tailSr;
+  const tailBc = orientation === 'white' ? tailSc : 7 - tailSc;
+  const tipBr = orientation === 'white' ? tipSr : 7 - tipSr;
+  const tipBc = orientation === 'white' ? tipSc : 7 - tipSc;
+
+  const tailPiece = grid[tailBr][tailBc];
+  const tipPiece = grid[tipBr][tipBc];
+
+  // Last-move arrow: empty tail -> occupied tip (piece on tip just moved there)
+  if (tailPiece === null && tipPiece !== null) {
+    if (canPieceMoveFromTo(tipPiece, tailBr, tailBc, tipBr, tipBc)) {
+      return pieceColor(tipPiece) === 'w' ? 'b' : 'w';
+    }
+  }
+  // Suggestion arrow: occupied tail -> empty tip (piece on tail is suggested to move)
+  if (tailPiece !== null && tipPiece === null) {
+    if (canPieceMoveFromTo(tailPiece, tailBr, tailBc, tipBr, tipBc)) {
+      return pieceColor(tailPiece);
+    }
+  }
   return null;
 }
 
@@ -317,37 +424,13 @@ export function inferTurnFromLastMove(
   const medLight: [number, number, number] = [median(lightR), median(lightG), median(lightB)];
   const medDark: [number, number, number] = [median(darkR), median(darkG), median(darkB)];
 
-  // Step 2: Compute per-square background outlier distance + vivid arrow pixel density
+  // Step 2: Compute per-square background outlier distance
   const samples: SquareSample[] = [];
   for (let sr = 0; sr < 8; sr++) {
     for (let sc = 0; sc < 8; sc++) {
       const idx = sr * 8 + sc;
       const med = (sr + sc) % 2 === 0 ? medLight : medDark;
       const bgDist = rgbDist(sqRgb[idx][0], sqRgb[idx][1], sqRgb[idx][2], med[0], med[1], med[2]);
-
-      let vivid = 0;
-      const gridN = 10;
-      for (let gy = 0; gy < gridN; gy++) {
-        for (let gx = 0; gx < gridN; gx++) {
-          const fx = 0.08 + (gx / (gridN - 1)) * 0.84;
-          const fy = 0.08 + (gy / (gridN - 1)) * 0.84;
-          const px = Math.min(img.width - 1, Math.max(0, Math.round(corners.x0 + (sc + fx) * sqW)));
-          const py = Math.min(img.height - 1, Math.max(0, Math.round(corners.y0 + (sr + fy) * sqH)));
-          const off = (py * img.width + px) * 4;
-          const r = img.rgba[off];
-          const g = img.rgba[off + 1];
-          const bl = img.rgba[off + 2];
-          const sat = Math.max(r, g, bl) - Math.min(r, g, bl);
-          if (
-            sat >= 55 &&
-            rgbDist(r, g, bl, medLight[0], medLight[1], medLight[2]) >= 45 &&
-            rgbDist(r, g, bl, medDark[0], medDark[1], medDark[2]) >= 45
-          ) {
-            vivid++;
-          }
-        }
-      }
-
       const br = orientation === 'white' ? sr : 7 - sr;
       const bc = orientation === 'white' ? sc : 7 - sc;
       samples.push({
@@ -357,7 +440,7 @@ export function inferTurnFromLastMove(
         bc,
         piece: grid[br][bc],
         bgDist,
-        vividRatio: vivid / (gridN * gridN),
+        vividRatio: 0,
       });
     }
   }
@@ -396,46 +479,6 @@ export function inferTurnFromLastMove(
     }
   }
 
-  // Pass 2: Vivid move-arrow overlay (e.g. orange/blue/green move arrow with no square highlight)
-  const byVivid = samples.slice().sort((a, b) => b.vividRatio - a.vividRatio);
-  if (byVivid[0].vividRatio >= 0.05 && byVivid[1].vividRatio >= 0.03) {
-    const threshold = Math.max(0.03, byVivid[0].vividRatio * 0.25);
-    const active = byVivid.filter((s) => s.vividRatio >= threshold);
-    const nextOutside = byVivid[active.length]?.vividRatio ?? 0;
-
-    if (active.length >= 2 && active.length <= 5 && nextOutside <= 0.025) {
-      // Find the two farthest squares in `active` as the arrow endpoints
-      let epA = active[0];
-      let epB = active[1];
-      let maxDistSq = -1;
-      for (let i = 0; i < active.length; i++) {
-        for (let j = i + 1; j < active.length; j++) {
-          const d2 =
-            (active[i].sr - active[j].sr) ** 2 + (active[i].sc - active[j].sc) ** 2;
-          if (d2 > maxDistSq) {
-            maxDistSq = d2;
-            epA = active[i];
-            epB = active[j];
-          }
-        }
-      }
-
-      if ((epA.piece === null) !== (epB.piece === null)) {
-        const emptySq = epA.piece === null ? epA : epB;
-        const occSq = epA.piece === null ? epB : epA;
-        if (occSq.piece && canPieceMoveFromTo(occSq.piece, emptySq.br, emptySq.bc, occSq.br, occSq.bc)) {
-          const dir = detectArrowDirection(img, corners, emptySq, occSq, medLight, medDark);
-          const moverColor = pieceColor(occSq.piece);
-          if (dir === 'bToA') {
-            // Arrow points from occupied square -> empty square (next-move suggestion for moverColor)
-            return moverColor;
-          }
-          // Arrow points from empty square -> occupied square (last move by moverColor)
-          return moverColor === 'w' ? 'b' : 'w';
-        }
-      }
-    }
-  }
-
-  return null;
+  // Pass 2: Vivid non-board move-arrow overlay (orthogonal & diagonal arrows)
+  return inferTurnFromMoveArrow(img, corners, grid, orientation, medLight, medDark);
 }

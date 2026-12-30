@@ -70,33 +70,12 @@ public enum LastMoveTurnDetector {
 
         var samples: [SquareSample] = []
         samples.reserveCapacity(64)
-        let gridN = 10
 
         for sr in 0..<8 {
             for sc in 0..<8 {
                 let idx = sr * 8 + sc
                 let med = (sr + sc) % 2 == 0 ? medLight : medDark
                 let bgDist = rgbDist(sqRgb[idx], med)
-
-                var vivid = 0
-                for gy in 0..<gridN {
-                    let fy = 0.08 + (Double(gy) / Double(gridN - 1)) * 0.84
-                    let py = min(height - 1, max(0, Int(round(Double(corners.y0) + (Double(sr) + fy) * sqH))))
-                    let rowOff = py * width
-                    for gx in 0..<gridN {
-                        let fx = 0.08 + (Double(gx) / Double(gridN - 1)) * 0.84
-                        let px = min(width - 1, max(0, Int(round(Double(corners.x0) + (Double(sc) + fx) * sqW))))
-                        let off = (rowOff + px) * 4
-                        let r = Double(rgba[off])
-                        let g = Double(rgba[off + 1])
-                        let b = Double(rgba[off + 2])
-                        let sat = max(r, max(g, b)) - min(r, min(g, b))
-                        if sat >= 55 && rgbDist((r, g, b), medLight) >= 45 && rgbDist((r, g, b), medDark) >= 45 {
-                            vivid += 1
-                        }
-                    }
-                }
-
                 let br = orientation == .white ? sr : 7 - sr
                 let bc = orientation == .white ? sc : 7 - sc
                 samples.append(SquareSample(
@@ -106,7 +85,7 @@ public enum LastMoveTurnDetector {
                     bc: bc,
                     piece: grid[br][bc],
                     bgDist: bgDist,
-                    vividRatio: Double(vivid) / Double(gridN * gridN)
+                    vividRatio: 0
                 ))
             }
         }
@@ -146,152 +125,199 @@ public enum LastMoveTurnDetector {
             }
         }
 
-        // Pass 2: Vivid non-board move-arrow overlay
-        let byVivid = samples.sorted { $0.vividRatio > $1.vividRatio }
-        if byVivid[0].vividRatio >= 0.05 && byVivid[1].vividRatio >= 0.03 {
-            let threshold = max(0.03, byVivid[0].vividRatio * 0.25)
-            let active = byVivid.filter { $0.vividRatio >= threshold }
-            let nextOutside = active.count < byVivid.count ? byVivid[active.count].vividRatio : 0.0
-
-            if active.count >= 2 && active.count <= 5 && nextOutside <= 0.025 {
-                var epA = active[0]
-                var epB = active[1]
-                var maxDistSq = -1
-                for i in 0..<active.count {
-                    for j in (i + 1)..<active.count {
-                        let d2 = (active[i].sr - active[j].sr) * (active[i].sr - active[j].sr) +
-                                 (active[i].sc - active[j].sc) * (active[i].sc - active[j].sc)
-                        if d2 > maxDistSq {
-                            maxDistSq = d2
-                            epA = active[i]
-                            epB = active[j]
-                        }
-                    }
-                }
-
-                if (epA.piece == nil) != (epB.piece == nil) {
-                    let emptySq = epA.piece == nil ? epA : epB
-                    let occSq = epA.piece == nil ? epB : epA
-                    if let p = occSq.piece, canPieceMove(p, fromR: emptySq.br, fromC: emptySq.bc, toR: occSq.br, toC: occSq.bc) {
-                        let dir = detectArrowDirection(
-                            rgba: rgba,
-                            width: width,
-                            height: height,
-                            corners: corners,
-                            a: emptySq,
-                            b: occSq,
-                            medLight: medLight,
-                            medDark: medDark
-                        )
-                        let moverColor = pieceColor(p)
-                        if dir == .bToA {
-                            return moverColor
-                        }
-                        return moverColor.opposite
-                    }
-                }
-            }
-        }
-
-        return nil
+        // Pass 2: Vivid non-board move-arrow overlay (orthogonal & diagonal arrows)
+        return inferTurnFromMoveArrow(
+            rgba: rgba,
+            width: width,
+            height: height,
+            corners: corners,
+            grid: grid,
+            orientation: orientation,
+            medLight: medLight,
+            medDark: medDark
+        )
     }
 
     // MARK: - Helpers
 
-    private enum ArrowDir { case aToB, bToA }
-
-    private static func detectArrowDirection(
+    private static func inferTurnFromMoveArrow(
         rgba: [UInt8],
         width: Int,
         height: Int,
         corners: BoardCorners,
-        a: SquareSample,
-        b: SquareSample,
+        grid: [[Character?]],
+        orientation: SideColor,
         medLight: (Double, Double, Double),
         medDark: (Double, Double, Double)
-    ) -> ArrowDir? {
-        let sqW = Double(corners.x1 - corners.x0) / 8.0
-        let sqH = Double(corners.y1 - corners.y0) / 8.0
-        let ax = Double(corners.x0) + (Double(a.sc) + 0.5) * sqW
-        let ay = Double(corners.y0) + (Double(a.sr) + 0.5) * sqH
-        let bx = Double(corners.x0) + (Double(b.sc) + 0.5) * sqW
-        let by = Double(corners.y0) + (Double(b.sr) + 0.5) * sqH
-        let len = hypot(bx - ax, by - ay)
-        guard len >= 8 else { return nil }
+    ) -> SideColor? {
+        let bw = Double(corners.x1 - corners.x0)
+        let bh = Double(corners.y1 - corners.y0)
+        let sqW = bw / 8.0
+        let sqH = bh / 8.0
 
-        let ux = (bx - ax) / len
-        let uy = (by - ay) / len
+        let darkSat = max(medDark.0, max(medDark.1, medDark.2)) - min(medDark.0, min(medDark.1, medDark.2))
+        let darkHue = rgbToHue(medDark.0, medDark.1, medDark.2)
+        let lightSat = max(medLight.0, max(medLight.1, medLight.2)) - min(medLight.0, min(medLight.1, medLight.2))
+        let lightHue = rgbToHue(medLight.0, medLight.1, medLight.2)
+
+        let n = 128
+        let insetX = bw * 0.025
+        let insetY = bh * 0.025
+        var pts: [(col: Double, row: Double)] = []
+        pts.reserveCapacity(256)
+
+        for iy in 0..<n {
+            let py = min(height - 1, max(0, Int(round(Double(corners.y0) + insetY + (Double(iy) / Double(n - 1)) * (bh - 2.0 * insetY)))))
+            let rowOff = py * width
+            for ix in 0..<n {
+                let px = min(width - 1, max(0, Int(round(Double(corners.x0) + insetX + (Double(ix) / Double(n - 1)) * (bw - 2.0 * insetX)))))
+                let off = (rowOff + px) * 4
+                let r = Double(rgba[off])
+                let g = Double(rgba[off + 1])
+                let b = Double(rgba[off + 2])
+                let sat = max(r, max(g, b)) - min(r, min(g, b))
+                guard sat >= 65 else { continue }
+                guard rgbDist((r, g, b), medLight) >= 50, rgbDist((r, g, b), medDark) >= 50 else { continue }
+                let hu = rgbToHue(r, g, b)
+                if darkSat >= 25 && hueDiff(hu, darkHue) < 22 { continue }
+                if lightSat >= 25 && hueDiff(hu, lightHue) < 22 { continue }
+                pts.append((col: (Double(px) - Double(corners.x0)) / sqW, row: (Double(py) - Double(corners.y0)) / sqH))
+            }
+        }
+
+        guard pts.count >= 20, pts.count <= 2500 else { return nil }
+
+        var mx = 0.0
+        var my = 0.0
+        for p in pts { mx += p.col; my += p.row }
+        mx /= Double(pts.count)
+        my /= Double(pts.count)
+
+        var sxx = 0.0, syy = 0.0, sxy = 0.0
+        for p in pts {
+            let dx = p.col - mx
+            let dy = p.row - my
+            sxx += dx * dx
+            syy += dy * dy
+            sxy += dx * dy
+        }
+
+        let angle = 0.5 * atan2(2.0 * sxy, sxx - syy)
+        let ux = cos(angle)
+        let uy = sin(angle)
         let vx = -uy
         let vy = ux
 
-        let minSc = min(a.sc, b.sc)
-        let maxSc = max(a.sc, b.sc)
-        let minSr = min(a.sr, b.sr)
-        let maxSr = max(a.sr, b.sr)
-
-        let x0 = max(0, Int(floor(Double(corners.x0) + Double(minSc) * sqW)))
-        let x1 = min(width, Int(ceil(Double(corners.x0) + Double(maxSc + 1) * sqW)))
-        let y0 = max(0, Int(floor(Double(corners.y0) + Double(minSr) * sqH)))
-        let y1 = min(height, Int(ceil(Double(corners.y0) + Double(maxSr + 1) * sqH)))
+        var minP = Double.infinity
+        var maxP = -Double.infinity
+        for p in pts {
+            let pr = (p.col - mx) * ux + (p.row - my) * uy
+            if pr < minP { minP = pr }
+            if pr > maxP { maxP = pr }
+        }
+        let span = maxP - minP
+        guard span >= 0.55 else { return nil }
 
         let numBins = 10
         var minV = [Double](repeating: .infinity, count: numBins)
         var maxV = [Double](repeating: -.infinity, count: numBins)
         var counts = [Int](repeating: 0, count: numBins)
 
-        let step = max(1, Int(round(min(sqW, sqH) / 48.0)))
-        var py = y0
-        while py < y1 {
-            let rowOff = py * width
-            var px = x0
-            while px < x1 {
-                let off = (rowOff + px) * 4
-                let r = Double(rgba[off])
-                let g = Double(rgba[off + 1])
-                let bl = Double(rgba[off + 2])
-                let sat = max(r, max(g, bl)) - min(r, min(g, bl))
-                if sat >= 55 && rgbDist((r, g, bl), medLight) >= 45 && rgbDist((r, g, bl), medDark) >= 45 {
-                    let proj = ((Double(px) - ax) * ux + (Double(py) - ay) * uy) / len
-                    if proj >= -0.15 && proj <= 1.15 {
-                        let bi = max(0, min(numBins - 1, Int(floor(proj * Double(numBins)))))
-                        let perp = (Double(px) - ax) * vx + (Double(py) - ay) * vy
-                        counts[bi] += 1
-                        if perp < minV[bi] { minV[bi] = perp }
-                        if perp > maxV[bi] { maxV[bi] = perp }
-                    }
-                }
-                px += step
-            }
-            py += step
+        for p in pts {
+            let pr = ((p.col - mx) * ux + (p.row - my) * uy - minP) / span
+            let perp = (p.col - mx) * vx + (p.row - my) * vy
+            let bi = max(0, min(numBins - 1, Int(floor(pr * Double(numBins)))))
+            counts[bi] += 1
+            if perp < minV[bi] { minV[bi] = perp }
+            if perp > maxV[bi] { maxV[bi] = perp }
         }
 
         var first = -1
         var last = -1
         var peak = -1
         var maxW = 0.0
+        var widths = [Double](repeating: 0, count: numBins)
         for i in 0..<numBins {
-            if counts[i] >= 3 {
+            if counts[i] >= 2 {
+                let w = maxV[i] - minV[i]
+                widths[i] = w
                 if first == -1 { first = i }
                 last = i
-                let w = maxV[i] - minV[i]
                 if w > maxW {
                     maxW = w
                     peak = i
                 }
             }
         }
-        guard first != -1, last - first >= 2, maxW > 0 else { return nil }
+        guard first != -1, last - first >= 3, maxW >= 0.25, maxW <= 0.85 else { return nil }
 
-        let firstW = maxV[first] - minV[first]
-        let lastW = maxV[last] - minV[last]
-        if lastW < firstW * 0.85 { return .aToB }
-        if firstW < lastW * 0.85 { return .bToA }
+        let startCol = Int(floor(mx + ux * (minP + 0.05)))
+        let startRow = Int(floor(my + uy * (minP + 0.05)))
+        let endCol = Int(floor(mx + ux * (maxP - 0.05)))
+        let endRow = Int(floor(my + uy * (maxP - 0.05)))
+        guard (0..<8).contains(startCol), (0..<8).contains(startRow),
+              (0..<8).contains(endCol), (0..<8).contains(endRow),
+              !(startCol == endCol && startRow == endRow) else {
+            return nil
+        }
 
-        let distToEnd = last - peak
-        let distToStart = peak - first
-        if distToEnd < distToStart { return .aToB }
-        if distToStart < distToEnd { return .bToA }
+        let firstW = widths[first]
+        let lastW = widths[last]
+        let arrowPointsStartToEnd: Bool
+        if lastW < firstW * 0.88 {
+            arrowPointsStartToEnd = true
+        } else if firstW < lastW * 0.88 {
+            arrowPointsStartToEnd = false
+        } else {
+            arrowPointsStartToEnd = (last - peak) < (peak - first)
+        }
+
+        let tailSr = arrowPointsStartToEnd ? startRow : endRow
+        let tailSc = arrowPointsStartToEnd ? startCol : endCol
+        let tipSr = arrowPointsStartToEnd ? endRow : startRow
+        let tipSc = arrowPointsStartToEnd ? endCol : startCol
+
+        let tailBr = orientation == .white ? tailSr : 7 - tailSr
+        let tailBc = orientation == .white ? tailSc : 7 - tailSc
+        let tipBr = orientation == .white ? tipSr : 7 - tipSr
+        let tipBc = orientation == .white ? tipSc : 7 - tipSc
+
+        let tailPiece = grid[tailBr][tailBc]
+        let tipPiece = grid[tipBr][tipBc]
+
+        if tailPiece == nil, let tp = tipPiece {
+            if canPieceMove(tp, fromR: tailBr, fromC: tailBc, toR: tipBr, toC: tipBc) {
+                return pieceColor(tp).opposite
+            }
+        }
+        if let fp = tailPiece, tipPiece == nil {
+            if canPieceMove(fp, fromR: tailBr, fromC: tailBc, toR: tipBr, toC: tipBc) {
+                return pieceColor(fp)
+            }
+        }
         return nil
+    }
+
+    private static func rgbToHue(_ r: Double, _ g: Double, _ b: Double) -> Double {
+        let mx = max(r, max(g, b))
+        let mn = min(r, min(g, b))
+        let d = mx - mn
+        guard d > 1e-6 else { return 0 }
+        var h: Double
+        if mx == r {
+            h = ((g - b) / d).truncatingRemainder(dividingBy: 6.0)
+        } else if mx == g {
+            h = (b - r) / d + 2.0
+        } else {
+            h = (r - g) / d + 4.0
+        }
+        h *= 60.0
+        return h < 0 ? h + 360.0 : h
+    }
+
+    private static func hueDiff(_ h1: Double, _ h2: Double) -> Double {
+        let d = abs(h1 - h2).truncatingRemainder(dividingBy: 360.0)
+        return d > 180.0 ? 360.0 - d : d
     }
 
     private static func inferCastlingFromEmptyPair(
