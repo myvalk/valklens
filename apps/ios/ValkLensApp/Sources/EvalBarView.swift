@@ -9,9 +9,7 @@ public struct EvalBarView: View {
 
     public var body: some View {
         let whiteFraction = active ? (topLine?.whiteBarPercent ?? 0.5) : 0.5
-        let label = (active && topLine != nil) ? topLine!.formattedScore : "—"
-        let whiteWinning = (topLine?.scoreValue ?? 0) >= 0
-        let labelAtBottom = (orientation == .white && whiteWinning) || (orientation == .black && !whiteWinning)
+        let label = (active && topLine != nil) ? topLine!.formattedScore : "inactive"
 
         GeometryReader { geo in
             let fillHeight = geo.size.height * whiteFraction
@@ -21,24 +19,18 @@ public struct EvalBarView: View {
                     .frame(height: fillHeight)
                     .animation(.easeOut(duration: 0.25), value: whiteFraction)
 
-                VStack {
-                    if labelAtBottom { Spacer() }
-                    Text(label)
-                        .font(ValkFont.mono(8.5))
-                        .foregroundStyle(whiteWinning ? Color(hex: 0x1C1B19) : Color(hex: 0xEAE8E3))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                        .padding(.vertical, 3)
-                    if !labelAtBottom { Spacer() }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                Rectangle()
+                    .fill(palette.tertiary.opacity(0.7))
+                    .frame(height: 1)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
             }
-            .clipShape(RoundedRectangle(cornerRadius: 4))
+            .clipShape(Capsule())
             .overlay(
-                RoundedRectangle(cornerRadius: 4)
-                    .stroke(palette.outlineVariant, lineWidth: 1)
+                Capsule()
+                    .stroke(palette.outlineVariant, lineWidth: 0.75)
             )
         }
-        .frame(width: 26)
+        .frame(width: 6)
+        .accessibilityLabel("Stockfish evaluation \(label)")
     }
 }

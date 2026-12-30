@@ -14,11 +14,19 @@ public struct ScanBanner: Equatable {
     public let showCropAction: Bool
 }
 
+public struct DetectedBoardItem: Identifiable {
+    public let id: Int
+    public let output: BoardRecognitionOutput
+    public let thumbnail: UIImage?
+}
+
 @MainActor
 @Observable
 public final class ValkLensViewModel {
     public var timeline: GameTimeline?
     public var scannedBaseFEN: String?
+    public var detectedBoards: [DetectedBoardItem] = []
+    public var selectedBoardIndex: Int = 0
     public var orientation: SideColor = .white
     public var preferredTurn: SideColor = .white
     public var editMode = false
@@ -119,6 +127,8 @@ public final class ValkLensViewModel {
 
     public func openBoardEditor() {
         let tl = GameTimeline(initialFEN: ChessPosition.startFEN)
+        detectedBoards = []
+        selectedBoardIndex = 0
         timeline = tl
         scannedBaseFEN = ChessPosition.startFEN
         orientation = .white
@@ -216,13 +226,15 @@ public final class ValkLensViewModel {
         let rec = recognizer
 
         do {
-            let result = try await Task.detached(priority: .userInitiated) {
-                try rec.recognize(cgImage: cg, preCropped: preCropped, defaultTurn: turn)
+            let results = try await Task.detached(priority: .userInitiated) {
+                try rec.recognizeAll(cgImage: cg, preCropped: preCropped, defaultTurn: turn)
             }.value
 
             isScanning = false
 
-            guard let result else {
+            guard !results.isEmpty else {
+                detectedBoards = []
+                selectedBoardIndex = 0
                 if offerCropOnMiss {
                     cropSheetSubtitle = "No board detected automatically — frame the chessboard."
                     cropSheetImage = upright
@@ -238,37 +250,16 @@ public final class ValkLensViewModel {
                 return
             }
 
-            timeline = GameTimeline(initialFEN: result.fen)
-            scannedBaseFEN = result.fen
-            orientation = result.orientation
-            editMode = false
-            syncDrafts()
-
-            let confPct = Int(round(result.confidence * 100))
-            let detail = "\(result.elapsedMs)ms · \(confPct)%"
-
-            if !result.plausible || !result.reliable {
-                banner = ScanBanner(
-                    kind: .warn,
-                    text: "Verify position",
-                    monoDetail: detail,
-                    showEditAction: true,
-                    showCropAction: lastSourceImage != nil
-                )
-            } else {
-                banner = ScanBanner(
-                    kind: .info,
-                    text: "Board scanned",
-                    monoDetail: detail,
-                    showEditAction: false,
-                    showCropAction: lastSourceImage != nil
+            let items: [DetectedBoardItem] = results.enumerated().map { idx, output in
+                DetectedBoardItem(
+                    id: idx,
+                    output: output,
+                    thumbnail: makeBoardThumbnail(from: cg, normalizedRect: output.normalizedRect)
                 )
             }
-
-            if autoRunEngine {
-                engineEnabled = true
-            }
-            syncEngine()
+            detectedBoards = items
+            selectedBoardIndex = 0
+            applyScanOutput(items[0].output)
         } catch {
             isScanning = false
             banner = ScanBanner(
@@ -278,6 +269,56 @@ public final class ValkLensViewModel {
                 showEditAction: false,
                 showCropAction: lastSourceImage != nil
             )
+        }
+    }
+
+    public func selectDetectedBoard(at index: Int) {
+        guard detectedBoards.indices.contains(index) else { return }
+        selectedBoardIndex = index
+        applyScanOutput(detectedBoards[index].output)
+    }
+
+    private func applyScanOutput(_ result: BoardRecognitionOutput) {
+        timeline = GameTimeline(initialFEN: result.fen)
+        scannedBaseFEN = result.fen
+        orientation = result.orientation
+        editMode = false
+        syncDrafts()
+
+        if !result.plausible || !result.reliable {
+            let confPct = Int(round(result.confidence * 100))
+            banner = ScanBanner(
+                kind: .warn,
+                text: "Verify position",
+                monoDetail: "\(confPct)%",
+                showEditAction: true,
+                showCropAction: lastSourceImage != nil
+            )
+        } else {
+            banner = nil
+        }
+
+        if autoRunEngine {
+            engineEnabled = true
+        }
+        syncEngine()
+    }
+
+    private func makeBoardThumbnail(from cgImage: CGImage, normalizedRect: CGRect) -> UIImage? {
+        let w = CGFloat(cgImage.width)
+        let h = CGFloat(cgImage.height)
+        let pxRect = CGRect(
+            x: max(0, normalizedRect.minX * w),
+            y: max(0, normalizedRect.minY * h),
+            width: max(1, normalizedRect.width * w),
+            height: max(1, normalizedRect.height * h)
+        ).integral.intersection(CGRect(x: 0, y: 0, width: w, height: h))
+        guard !pxRect.isEmpty, let cropped = cgImage.cropping(to: pxRect) else { return nil }
+        let thumbSize = CGSize(width: 96, height: 96)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: thumbSize, format: format).image { _ in
+            UIImage(cgImage: cropped).draw(in: CGRect(origin: .zero, size: thumbSize))
         }
     }
 
@@ -337,6 +378,8 @@ public final class ValkLensViewModel {
         }
         ioError = nil
         banner = nil
+        detectedBoards = []
+        selectedBoardIndex = 0
         timeline = GameTimeline(initialFEN: parsed.fen)
         syncDrafts()
         syncEngine()
@@ -349,6 +392,8 @@ public final class ValkLensViewModel {
         }
         ioError = nil
         banner = nil
+        detectedBoards = []
+        selectedBoardIndex = 0
         timeline = loaded
         syncDrafts()
         syncEngine()

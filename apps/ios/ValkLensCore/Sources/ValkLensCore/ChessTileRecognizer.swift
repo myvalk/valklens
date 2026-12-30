@@ -10,6 +10,8 @@ public struct BoardRecognitionOutput: Sendable {
     public let minConfidence: Float
     public let reliable: Bool
     public let plausible: Bool
+    /// Normalized [0..1] bounding box in top-left image coordinates for thumbnail cropping.
+    public let normalizedRect: CGRect
     public let elapsedMs: Int
 }
 
@@ -68,8 +70,19 @@ public final class ChessTileRecognizer: @unchecked Sendable {
         preCropped: Bool = false,
         defaultTurn: SideColor = .white
     ) throws -> BoardRecognitionOutput? {
+        try recognizeAll(cgImage: cgImage, preCropped: preCropped, defaultTurn: defaultTurn).first
+    }
+
+    public func recognizeAll(
+        cgImage: CGImage,
+        preCropped: Bool = false,
+        defaultTurn: SideColor = .white
+    ) throws -> [BoardRecognitionOutput] {
         let start = CFAbsoluteTimeGetCurrent()
         let model = try loadModel()
+        let maxDetectedBoards = 8
+        let extraBoardMinConfidence: Float = 0.72
+        let candidateMinBoardness: Double = 0.68
 
         func classifyTiles(_ gray: GrayImage, corners: BoardCorners) throws -> TilePrediction {
             let tiles = ChessboardDetector.extractTiles(gray, corners: corners)
@@ -86,40 +99,206 @@ public final class ChessTileRecognizer: @unchecked Sendable {
         }
 
         let padPx = preCropped ? 16 : 0
-        let gray = try renderToGray(cgImage: cgImage, padPx: padPx)
-        var scan = try ChessboardDetector.recognizeGray(gray) { corners in
-            try classifyTiles(gray, corners: corners)
+        let originalGray = try renderToGray(cgImage: cgImage, padPx: padPx)
+        var workingData = originalGray.data
+        let imgW = originalGray.width
+        let imgH = originalGray.height
+        let contentW = max(1, imgW - padPx * 2)
+        let contentH = max(1, imgH - padPx * 2)
+
+        var results: [BoardRecognitionOutput] = []
+        var acceptedCorners: [BoardCorners] = []
+
+        func cornersOverlap(_ a: BoardCorners, _ b: BoardCorners) -> Bool {
+            let ix = max(0, min(a.x1, b.x1) - max(a.x0, b.x0))
+            let iy = max(0, min(a.y1, b.y1) - max(a.y0, b.y0))
+            let minArea = min((a.x1 - a.x0) * (a.y1 - a.y0), (b.x1 - b.x0) * (b.y1 - b.y0))
+            return minArea > 0 && Double(ix * iy) / Double(minArea) > 0.3
         }
 
-        // Direct 8x8 fallback when user tightly cropped a borderless board
-        if scan == nil && preCropped {
-            let rawGray = try renderToGray(cgImage: cgImage, padPx: 0)
-            let fullCorners = BoardCorners(x0: 0, y0: 0, x1: rawGray.width, y1: rawGray.height)
-            let pred = try classifyTiles(rawGray, corners: fullCorners)
-            scan = BoardScanMatch(
-                prediction: pred,
-                corners: fullCorners,
-                reliable: pred.minConfidence >= ChessboardDetector.confidenceFloor,
-                plausible: ChessboardDetector.isPlausiblePosition(pred.placement)
-            )
+        func maskWorking(_ box: BoardCorners, margin: Int = 6) {
+            let x0 = max(0, box.x0 - margin)
+            let y0 = max(0, box.y0 - margin)
+            let x1 = min(imgW, box.x1 + margin)
+            let y1 = min(imgH, box.y1 + margin)
+            guard x0 < x1, y0 < y1 else { return }
+            for y in y0..<y1 {
+                let row = y * imgW
+                for x in x0..<x1 {
+                    workingData[row + x] = 128
+                }
+            }
         }
 
-        guard let match = scan else { return nil }
-        let resolved = ChessboardDetector.resolveOrientation(match.prediction.placement)
-        let pos = ChessPosition.parse(fen: resolved.placement, defaultTurn: defaultTurn)?.resolvingCheckTurn()
-        let fullFEN = pos?.fen ?? "\(resolved.placement) \(defaultTurn.rawValue) - - 0 1"
-        let elapsedMs = Int(round((CFAbsoluteTimeGetCurrent() - start) * 1000))
+        func cropGray(_ src: GrayImage, x0: Int, y0: Int, x1: Int, y1: Int) -> GrayImage {
+            let cw = x1 - x0
+            let ch = y1 - y0
+            var sub = [Float](repeating: 128, count: cw * ch)
+            for y in 0..<ch {
+                let srcStart = (y0 + y) * src.width + x0
+                let dstStart = y * cw
+                for x in 0..<cw {
+                    sub[dstStart + x] = src.data[srcStart + x]
+                }
+            }
+            return GrayImage(data: sub, width: cw, height: ch)
+        }
 
-        return BoardRecognitionOutput(
-            placement: resolved.placement,
-            fen: fullFEN,
-            orientation: resolved.orientation,
-            confidence: match.prediction.meanConfidence,
-            minConfidence: match.prediction.minConfidence,
-            reliable: match.reliable,
-            plausible: match.plausible,
-            elapsedMs: elapsedMs
-        )
+        func collectDistinctCandidates(_ subGray: GrayImage, ox: Int, oy: Int) -> [BoardCorners] {
+            var rawCands: [BoardCorners] = []
+            if let direct = ChessboardDetector.findChessboardCorners(subGray) {
+                rawCands.append(direct)
+                let snapped = ChessboardDetector.snapCorners(subGray, box: direct)
+                if snapped != direct { rawCands.append(snapped) }
+            }
+            rawCands.append(contentsOf: ChessboardDetector.findBlurredBoardCandidates(subGray, known: rawCands))
+
+            var unique: [BoardCorners] = []
+            for c in rawCands {
+                let cw = c.x1 - c.x0
+                let ch = c.y1 - c.y0
+                guard cw >= 64, ch >= 64 else { continue }
+                guard Double(abs(cw - ch)) / Double(max(cw, ch)) <= 0.1 else { continue }
+                guard ChessboardDetector.boardness(subGray, box: c) >= candidateMinBoardness else { continue }
+                let absBox = BoardCorners(x0: c.x0 + ox, y0: c.y0 + oy, x1: c.x1 + ox, y1: c.y1 + oy)
+                if acceptedCorners.contains(where: { cornersOverlap($0, absBox) }) ||
+                   unique.contains(where: { cornersOverlap($0, absBox) }) {
+                    continue
+                }
+                unique.append(absBox)
+            }
+            return unique
+        }
+
+        func classifyAndAdd(_ box: BoardCorners, overrideGray: GrayImage? = nil, boxPadPx: Int = padPx) throws -> Bool {
+            let srcGray = overrideGray ?? originalGray
+            let snapped = ChessboardDetector.snapCorners(srcGray, box: box)
+            let readA = try classifyTiles(srcGray, corners: box)
+            let readB = (snapped == box) ? nil : try classifyTiles(srcGray, corners: snapped)
+            let useSnap = (readB?.meanConfidence ?? -1) > readA.meanConfidence
+            let bestBox = useSnap ? snapped : box
+            let bestRead = (useSnap ? readB : nil) ?? readA
+
+            if acceptedCorners.contains(where: { cornersOverlap($0, bestBox) }) {
+                return false
+            }
+
+            let plausible = ChessboardDetector.isPlausiblePosition(bestRead.placement)
+            let reliable = bestRead.minConfidence >= ChessboardDetector.confidenceFloor
+            if !results.isEmpty && (!plausible || bestRead.meanConfidence < extraBoardMinConfidence) {
+                return false
+            }
+
+            let resolved = ChessboardDetector.resolveOrientation(bestRead.placement)
+            let pos = ChessPosition.parse(fen: resolved.placement, defaultTurn: defaultTurn)?.resolvingCheckTurn()
+            let fullFEN = pos?.fen ?? "\(resolved.placement) \(defaultTurn.rawValue) - - 0 1"
+            let elapsedMs = Int(round((CFAbsoluteTimeGetCurrent() - start) * 1000))
+
+            let nx = max(0.0, min(1.0, Double(bestBox.x0 - boxPadPx) / Double(contentW)))
+            let ny = max(0.0, min(1.0, Double(bestBox.y0 - boxPadPx) / Double(contentH)))
+            let nw = max(0.01, min(1.0 - nx, Double(bestBox.x1 - bestBox.x0) / Double(contentW)))
+            let nh = max(0.01, min(1.0 - ny, Double(bestBox.y1 - bestBox.y0) / Double(contentH)))
+
+            acceptedCorners.append(bestBox)
+            if overrideGray == nil {
+                maskWorking(bestBox, margin: 6)
+            }
+
+            results.append(BoardRecognitionOutput(
+                placement: resolved.placement,
+                fen: fullFEN,
+                orientation: resolved.orientation,
+                confidence: bestRead.meanConfidence,
+                minConfidence: bestRead.minConfidence,
+                reliable: reliable,
+                plausible: plausible,
+                normalizedRect: CGRect(x: nx, y: ny, width: nw, height: nh),
+                elapsedMs: elapsedMs
+            ))
+            return true
+        }
+
+        if preCropped {
+            let scan = try ChessboardDetector.recognizeGray(originalGray) { corners in
+                try classifyTiles(originalGray, corners: corners)
+            }
+            if let match = scan {
+                _ = try classifyAndAdd(match.corners)
+            } else {
+                let rawGray = try renderToGray(cgImage: cgImage, padPx: 0)
+                let fullCorners = BoardCorners(x0: 0, y0: 0, x1: rawGray.width, y1: rawGray.height)
+                _ = try classifyAndAdd(fullCorners, overrideGray: rawGray, boxPadPx: 0)
+            }
+        } else {
+            // Phase 1: Iterative full-frame multi-candidate passes
+            for pass in 0..<maxDetectedBoards {
+                guard results.count < maxDetectedBoards else { break }
+                let workingGray = GrayImage(data: workingData, width: imgW, height: imgH)
+                let cands = collectDistinctCandidates(workingGray, ox: 0, oy: 0)
+                var addedAny = false
+                for box in cands {
+                    guard results.count < maxDetectedBoards else { break }
+                    if try classifyAndAdd(box) {
+                        addedAny = true
+                    }
+                }
+                if !addedAny {
+                    if pass == 0 {
+                        if let fallbackScan = try ChessboardDetector.recognizeGray(workingGray, classify: { corners in
+                            try classifyTiles(originalGray, corners: corners)
+                        }) {
+                            _ = try classifyAndAdd(fallbackScan.corners)
+                        }
+                    }
+                    break
+                }
+            }
+
+            // Phase 2: Row-band sliding-window probe for closely spaced tournament grids
+            let seedBoards = acceptedCorners
+            for ref in seedBoards {
+                guard results.count < maxDetectedBoards else { break }
+                let size = ref.x1 - ref.x0
+                let ry0 = max(0, Int(round(Double(ref.y0) - Double(size) * 0.25)))
+                let ry1 = min(imgH, Int(round(Double(ref.y1) + Double(size) * 0.25)))
+                let winW = min(imgW, Int(round(Double(size) * 1.65)))
+                let step = max(32, Int(round(Double(size) * 0.6)))
+                let maxStart = Int(Double(imgW) - Double(size) * 0.85)
+                guard maxStart > 0 else { continue }
+
+                var wx0 = 0
+                while wx0 < maxStart && results.count < maxDetectedBoards {
+                    let wx1 = min(imgW, wx0 + winW)
+                    if Double(wx1 - wx0) >= Double(size) * 0.9 {
+                        let cx = (wx0 + wx1) / 2
+                        let cy = (ref.y0 + ref.y1) / 2
+                        let alreadyCovered = acceptedCorners.contains { f in
+                            cx >= f.x0 && cx <= f.x1 && cy >= f.y0 && cy <= f.y1
+                        }
+                        if !alreadyCovered {
+                            let workingGray = GrayImage(data: workingData, width: imgW, height: imgH)
+                            let sub = cropGray(workingGray, x0: wx0, y0: ry0, x1: wx1, y1: ry1)
+                            for box in collectDistinctCandidates(sub, ox: wx0, oy: ry0) {
+                                guard results.count < maxDetectedBoards else { break }
+                                _ = try classifyAndAdd(box)
+                            }
+                        }
+                    }
+                    wx0 += step
+                }
+            }
+        }
+
+        // Sort detected boards in natural reading order (top-to-bottom rows, left-to-right)
+        results.sort { a, b in
+            let rowThreshold = min(a.normalizedRect.height, b.normalizedRect.height) * 0.4
+            if abs(a.normalizedRect.minY - b.normalizedRect.minY) <= rowThreshold {
+                return a.normalizedRect.minX < b.normalizedRect.minX
+            }
+            return a.normalizedRect.minY < b.normalizedRect.minY
+        }
+
+        return results
     }
 
     private func renderToGray(cgImage: CGImage, padPx: Int) throws -> GrayImage {

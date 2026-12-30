@@ -1,9 +1,13 @@
 import {
+  boardness,
   extractTiles,
+  findBlurredBoardCandidates,
+  findChessboardCorners,
   probsToPlacement,
   recognizeGray,
   resolveOrientation,
   rgbaToGray,
+  snapCorners,
   CONFIDENCE_FLOOR,
   type GrayImage,
 } from '@scoriiu/fenshot';
@@ -21,9 +25,92 @@ export interface ValkLensScanResult extends RecognitionResult {
   minConfidence: number;
   reliable: boolean;
   plausible: boolean;
+  thumbnailDataUrl?: string;
 }
 
 const MAX_DETECT_DIM = 1600;
+const MAX_DETECTED_BOARDS = 8;
+const EXTRA_BOARD_MIN_CONFIDENCE = 0.72;
+const CANDIDATE_MIN_BOARDNESS = 0.68;
+
+type CornerBox = { x0: number; y0: number; x1: number; y1: number };
+
+function cropGraySubimage(gray: GrayImage, x0: number, y0: number, x1: number, y1: number): GrayImage {
+  const cw = x1 - x0;
+  const ch = y1 - y0;
+  const data = new Float32Array(cw * ch);
+  for (let y = 0; y < ch; y++) {
+    const srcStart = (y0 + y) * gray.width + x0;
+    data.set(gray.data.subarray(srcStart, srcStart + cw), y * cw);
+  }
+  return { width: cw, height: ch, data };
+}
+
+function cornersOverlap(a: CornerBox, b: CornerBox): boolean {
+  const ix = Math.max(0, Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0));
+  const iy = Math.max(0, Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0));
+  const minArea = Math.min((a.x1 - a.x0) * (a.y1 - a.y0), (b.x1 - b.x0) * (b.y1 - b.y0));
+  return minArea > 0 && (ix * iy) / minArea > 0.3;
+}
+
+function createBoardThumbnail(
+  img: ImageBitmap | HTMLImageElement,
+  corners: CornerBox,
+  padPx: number,
+  scale: number
+): string | undefined {
+  try {
+    const rawW = 'naturalWidth' in img ? img.naturalWidth : img.width;
+    const rawH = 'naturalHeight' in img ? img.naturalHeight : img.height;
+    const sx = Math.max(0, Math.round((corners.x0 - padPx) / scale));
+    const sy = Math.max(0, Math.round((corners.y0 - padPx) / scale));
+    const sw = Math.min(rawW - sx, Math.max(1, Math.round((corners.x1 - corners.x0) / scale)));
+    const sh = Math.min(rawH - sy, Math.max(1, Math.round((corners.y1 - corners.y0) / scale)));
+    const thumbPx = 96;
+    const canvas = document.createElement('canvas');
+    canvas.width = thumbPx;
+    canvas.height = thumbPx;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return undefined;
+    ctx.drawImage(img, sx, sy, sw, sh, 0, 0, thumbPx, thumbPx);
+    return canvas.toDataURL('image/jpeg', 0.82);
+  } catch {
+    return undefined;
+  }
+}
+
+function maskGrayRegion(
+  gray: GrayImage,
+  corners: { x0: number; y0: number; x1: number; y1: number },
+  margin = 4
+): void {
+  const x0 = Math.max(0, corners.x0 - margin);
+  const y0 = Math.max(0, corners.y0 - margin);
+  const x1 = Math.min(gray.width, corners.x1 + margin);
+  const y1 = Math.min(gray.height, corners.y1 + margin);
+  for (let y = y0; y < y1; y++) {
+    const row = y * gray.width;
+    for (let x = x0; x < x1; x++) {
+      gray.data[row + x] = 128;
+    }
+  }
+}
+
+function boxesOverlapSignificantly(
+  a: { x: number; y: number; width: number; height: number },
+  b: { x: number; y: number; width: number; height: number }
+): boolean {
+  const ix0 = Math.max(a.x, b.x);
+  const iy0 = Math.max(a.y, b.y);
+  const ix1 = Math.min(a.x + a.width, b.x + b.width);
+  const iy1 = Math.min(a.y + a.height, b.y + b.height);
+  const iw = Math.max(0, ix1 - ix0);
+  const ih = Math.max(0, iy1 - iy0);
+  const inter = iw * ih;
+  if (inter <= 0) return false;
+  const minArea = Math.min(a.width * a.height, b.width * b.height);
+  return minArea > 0 && inter / minArea > 0.35;
+}
 
 function resolveExtensionUrl(relPath: string): string {
   if (typeof chrome !== 'undefined' && chrome.runtime?.getURL) {
@@ -134,10 +221,10 @@ export async function cropDataUrlToBlob(
   });
 }
 
-export async function recognizeChessboardImage(
+export async function recognizeAllChessboards(
   source: Blob | File | ImageBitmap | HTMLImageElement,
   options: RecognitionOptions = {}
-): Promise<ValkLensScanResult | null> {
+): Promise<ValkLensScanResult[]> {
   const t0 = performance.now();
   const defaultTurn: SideColor = options.defaultTurn ?? 'w';
   const preCropped = Boolean(options.preCropped);
@@ -149,7 +236,10 @@ export async function recognizeChessboardImage(
   try {
     const [ort, session] = await Promise.all([getOrt(), getSession()]);
 
-    const classifyBox = async (grayImg: GrayImage, corners: { x0: number; y0: number; x1: number; y1: number }) => {
+    const classifyBox = async (
+      grayImg: GrayImage,
+      corners: { x0: number; y0: number; x1: number; y1: number }
+    ) => {
       const tiles = extractTiles(grayImg, corners);
       const out = await session.run({
         tiles: new ort.Tensor('float32', tiles, [64, 1024]),
@@ -158,58 +248,217 @@ export async function recognizeChessboardImage(
       return probsToPlacement(probs);
     };
 
-    // Add a small neutral margin on manually cropped boards so border gradients remain crisp
     const padPx = preCropped ? 16 : 0;
-    const gray = sourceToGray(img, padPx);
+    const rawW = 'naturalWidth' in img ? img.naturalWidth : img.width;
+    const rawH = 'naturalHeight' in img ? img.naturalHeight : img.height;
+    const detectScale = Math.min(1, MAX_DETECT_DIM / Math.max(rawW, rawH));
 
-    let scan = await recognizeGray(gray, (corners) => classifyBox(gray, corners));
-
-    // Fallback for tight manual "Select Area" crops on borderless/low-contrast boards:
-    // directly classify the exact cropped rectangle as an 8x8 grid.
-    if (!scan && preCropped) {
-      const rawGray = sourceToGray(img, 0);
-      const fullCorners = { x0: 0, y0: 0, x1: rawGray.width, y1: rawGray.height };
-      const direct = await classifyBox(rawGray, fullCorners);
-      scan = {
-        ...direct,
-        corners: fullCorners,
-        reliable: direct.minConfidence >= CONFIDENCE_FLOOR,
-        plausible: isPlausible(direct.placement),
-      };
-    }
-
-    if (!scan) return null;
-
-    let finalPlacement = scan.placement;
-    let orientation: Orientation = options.orientation ?? 'white';
-
-    if (!options.orientation) {
-      const resolved = resolveOrientation(scan.placement);
-      finalPlacement = resolved.placement;
-      orientation = resolved.orientation;
-    }
-
-    const fen = resolveCheckTurn(normalizeFen(finalPlacement, defaultTurn));
-    const elapsedMs = Math.round(performance.now() - t0);
-
-    return {
-      placement: finalPlacement,
-      fen,
-      orientation,
-      confidence: scan.meanConfidence,
-      minConfidence: scan.minConfidence,
-      reliable: scan.reliable,
-      plausible: scan.plausible,
-      bbox: {
-        x: Math.max(0, scan.corners.x0 - padPx),
-        y: Math.max(0, scan.corners.y0 - padPx),
-        width: scan.corners.x1 - scan.corners.x0,
-        height: scan.corners.y1 - scan.corners.y0,
-      },
-      elapsedMs,
-      engine: 'valklens-onnx-v2',
+    const originalGray = sourceToGray(img, padPx);
+    const workingGray: GrayImage = {
+      width: originalGray.width,
+      height: originalGray.height,
+      data: new Float32Array(originalGray.data),
     };
+
+    const results: ValkLensScanResult[] = [];
+    const acceptedCorners: CornerBox[] = [];
+
+    const classifyAndAdd = async (box: CornerBox): Promise<boolean> => {
+      const snapped = snapCorners(originalGray, box);
+      const readA = await classifyBox(originalGray, box);
+      const sameSnap =
+        snapped.x0 === box.x0 &&
+        snapped.y0 === box.y0 &&
+        snapped.x1 === box.x1 &&
+        snapped.y1 === box.y1;
+      const readB = sameSnap ? null : await classifyBox(originalGray, snapped);
+      const useSnap = Boolean(readB && readB.meanConfidence > readA.meanConfidence);
+      const bestBox = useSnap ? snapped : box;
+      const bestRead = useSnap && readB ? readB : readA;
+
+      const plausible = isPlausible(bestRead.placement);
+      const reliable = bestRead.minConfidence >= CONFIDENCE_FLOOR;
+      const bbox = {
+        x: Math.max(0, bestBox.x0 - padPx),
+        y: Math.max(0, bestBox.y0 - padPx),
+        width: bestBox.x1 - bestBox.x0,
+        height: bestBox.y1 - bestBox.y0,
+      };
+
+      if (
+        results.some(
+          (existing) => existing.bbox && boxesOverlapSignificantly(existing.bbox, bbox)
+        )
+      ) {
+        return false;
+      }
+
+      if (
+        results.length > 0 &&
+        (!plausible || bestRead.meanConfidence < EXTRA_BOARD_MIN_CONFIDENCE)
+      ) {
+        return false;
+      }
+
+      let finalPlacement = bestRead.placement;
+      let orientation: Orientation = options.orientation ?? 'white';
+
+      if (!options.orientation) {
+        const resolved = resolveOrientation(bestRead.placement);
+        finalPlacement = resolved.placement;
+        orientation = resolved.orientation;
+      }
+
+      const fen = resolveCheckTurn(normalizeFen(finalPlacement, defaultTurn));
+      const elapsedMs = Math.round(performance.now() - t0);
+      const thumbnailDataUrl = createBoardThumbnail(img, bestBox, padPx, detectScale);
+
+      acceptedCorners.push(bestBox);
+      maskGrayRegion(workingGray, bestBox, 6);
+
+      results.push({
+        placement: finalPlacement,
+        fen,
+        orientation,
+        confidence: bestRead.meanConfidence,
+        minConfidence: bestRead.minConfidence,
+        reliable,
+        plausible,
+        bbox,
+        thumbnailDataUrl,
+        elapsedMs,
+        engine: 'valklens-onnx-v2',
+      });
+      return true;
+    };
+
+    const collectDistinctCandidates = (subGray: GrayImage, ox: number, oy: number): CornerBox[] => {
+      const rawCands: CornerBox[] = [];
+      const direct = findChessboardCorners(subGray);
+      if (direct) {
+        rawCands.push(direct);
+        rawCands.push(snapCorners(subGray, direct));
+      }
+      rawCands.push(...findBlurredBoardCandidates(subGray, rawCands));
+
+      const unique: CornerBox[] = [];
+      for (const c of rawCands) {
+        const cw = c.x1 - c.x0;
+        const ch = c.y1 - c.y0;
+        if (cw < 64 || ch < 64) continue;
+        if (Math.abs(cw - ch) / Math.max(cw, ch) > 0.1) continue;
+        if (boardness(subGray, c) < CANDIDATE_MIN_BOARDNESS) continue;
+        const abs: CornerBox = { x0: c.x0 + ox, y0: c.y0 + oy, x1: c.x1 + ox, y1: c.y1 + oy };
+        if (
+          acceptedCorners.some((existing) => cornersOverlap(existing, abs)) ||
+          unique.some((existing) => cornersOverlap(existing, abs))
+        ) {
+          continue;
+        }
+        unique.push(abs);
+      }
+      return unique;
+    };
+
+    if (preCropped) {
+      let scan = await recognizeGray(workingGray, (corners) =>
+        classifyBox(originalGray, corners)
+      );
+      if (!scan) {
+        const rawGray = sourceToGray(img, 0);
+        const fullCorners = { x0: 0, y0: 0, x1: rawGray.width, y1: rawGray.height };
+        const direct = await classifyBox(rawGray, fullCorners);
+        scan = {
+          ...direct,
+          corners: fullCorners,
+          reliable: direct.minConfidence >= CONFIDENCE_FLOOR,
+          plausible: isPlausible(direct.placement),
+        };
+      }
+      if (scan) {
+        await classifyAndAdd(scan.corners);
+      }
+    } else {
+      // Phase 1: Iterative full-frame multi-candidate passes
+      for (let pass = 0; pass < MAX_DETECTED_BOARDS && results.length < MAX_DETECTED_BOARDS; pass++) {
+        const cands = collectDistinctCandidates(workingGray, 0, 0);
+        let addedAny = false;
+        for (const box of cands) {
+          if (results.length >= MAX_DETECTED_BOARDS) break;
+          if (await classifyAndAdd(box)) {
+            addedAny = true;
+          }
+        }
+        if (!addedAny) {
+          // Fallback to fenshot's full recognizeGray on pass 0 for dim/photo-textured boards
+          if (pass === 0) {
+            const fallbackScan = await recognizeGray(workingGray, (corners) =>
+              classifyBox(originalGray, corners)
+            );
+            if (fallbackScan) {
+              await classifyAndAdd(fallbackScan.corners);
+            }
+          }
+          break;
+        }
+      }
+
+      // Phase 2: Row-band sliding-window probe for side-by-side tournament grids
+      // (prevents ~1-square gutters between adjacent boards from merging global Hough peaks)
+      const seedBoards = [...acceptedCorners];
+      for (const ref of seedBoards) {
+        if (results.length >= MAX_DETECTED_BOARDS) break;
+        const size = ref.x1 - ref.x0;
+        const ry0 = Math.max(0, Math.round(ref.y0 - size * 0.25));
+        const ry1 = Math.min(originalGray.height, Math.round(ref.y1 + size * 0.25));
+        const winW = Math.min(originalGray.width, Math.round(size * 1.65));
+        const step = Math.max(32, Math.round(size * 0.6));
+
+        for (let wx0 = 0; wx0 < originalGray.width - size * 0.85; wx0 += step) {
+          if (results.length >= MAX_DETECTED_BOARDS) break;
+          const wx1 = Math.min(originalGray.width, wx0 + winW);
+          if (wx1 - wx0 < size * 0.9) continue;
+          const cx = (wx0 + wx1) / 2;
+          const cy = (ref.y0 + ref.y1) / 2;
+          if (
+            acceptedCorners.some(
+              (f) => cx >= f.x0 && cx <= f.x1 && cy >= f.y0 && cy <= f.y1
+            )
+          ) {
+            continue;
+          }
+          const sub = cropGraySubimage(workingGray, wx0, ry0, wx1, ry1);
+          const subCands = collectDistinctCandidates(sub, wx0, ry0);
+          for (const box of subCands) {
+            if (results.length >= MAX_DETECTED_BOARDS) break;
+            await classifyAndAdd(box);
+          }
+        }
+      }
+    }
+
+    // Sort multiple boards in natural reading order (top-to-bottom rows, left-to-right)
+    results.sort((a, b) => {
+      const ba = a.bbox;
+      const bb = b.bbox;
+      if (!ba || !bb) return 0;
+      const rowThreshold = Math.min(ba.height, bb.height) * 0.4;
+      if (Math.abs(ba.y - bb.y) <= rowThreshold) {
+        return ba.x - bb.x;
+      }
+      return ba.y - bb.y;
+    });
+
+    return results;
   } finally {
     ownedBitmap?.close();
   }
+}
+
+export async function recognizeChessboardImage(
+  source: Blob | File | ImageBitmap | HTMLImageElement,
+  options: RecognitionOptions = {}
+): Promise<ValkLensScanResult | null> {
+  const all = await recognizeAllChessboards(source, options);
+  return all[0] ?? null;
 }

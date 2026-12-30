@@ -29,6 +29,73 @@ interface ToolbarProps {
   onUpdateSettings: (patch: Partial<ValkLensSettings>) => void;
 }
 
+function KingIcon({ side }: { side: SideColor }) {
+  if (side === 'w') {
+    return (
+      <svg
+        width="17"
+        height="17"
+        viewBox="0 0 45 45"
+        aria-hidden="true"
+        className="vl-king-icon"
+      >
+        <g
+          fill="none"
+          fillRule="evenodd"
+          stroke="#1C1B19"
+          strokeWidth="2.4"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <path d="M22.5 11.63V6M20 8h5" />
+          <path
+            d="M22.5 25s4.5-7.5 3-10.5c0 0-1-2.5-3-2.5s-3 2.5-3 2.5c-1.5 3 3 10.5 3 10.5"
+            fill="#FAF9F5"
+          />
+          <path
+            d="M11.5 37c5.5 3.5 15.5 3.5 21 0v-7s9-4.5 6-10.5c-4-6.5-13.5-3.5-16 4V27v-3.5c-3.5-7.5-13-10.5-16-4-3 6 5 10 5 10V37z"
+            fill="#FAF9F5"
+          />
+          <path d="M11.5 30c5.5-3 15.5-3 21 0M11.5 33.5c5.5-3 15.5-3 21 0" />
+        </g>
+      </svg>
+    );
+  }
+  return (
+    <svg
+      width="17"
+      height="17"
+      viewBox="0 0 45 45"
+      aria-hidden="true"
+      className="vl-king-icon"
+    >
+      <g
+        fill="none"
+        fillRule="evenodd"
+        stroke="currentColor"
+        strokeWidth="2.1"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        <path d="M22.5 11.63V6M20 8h5" />
+        <path
+          d="M22.5 25s4.5-7.5 3-10.5c0 0-1-2.5-3-2.5s-3 2.5-3 2.5c-1.5 3 3 10.5 3 10.5"
+          fill="#1C1B19"
+        />
+        <path
+          d="M11.5 37c5.5 3.5 15.5 3.5 21 0v-7s9-4.5 6-10.5c-4-6.5-13.5-3.5-16 4V27v-3.5c-3.5-7.5-13-10.5-16-4-3 6 5 10 5 10V37z"
+          fill="#1C1B19"
+        />
+        <path
+          d="M11.5 30c5.5-3 15.5-3 21 0M11.5 33.5c5.5-3 15.5-3 21 0"
+          stroke="#F5F4F0"
+          strokeWidth="1.6"
+        />
+      </g>
+    </svg>
+  );
+}
+
 export function Toolbar({
   hasBoard,
   hasLastFrame,
@@ -66,18 +133,20 @@ export function Toolbar({
           className={`vl-turn-opt ${turn === 'w' ? 'vl-active' : ''}`}
           onClick={() => onSetTurn('w')}
           title="White to move"
+          aria-label="White to move"
+          aria-pressed={turn === 'w'}
         >
-          <span>♔</span>
-          <span>White</span>
+          <KingIcon side="w" />
         </button>
         <button
           type="button"
           className={`vl-turn-opt ${turn === 'b' ? 'vl-active' : ''}`}
           onClick={() => onSetTurn('b')}
           title="Black to move"
+          aria-label="Black to move"
+          aria-pressed={turn === 'b'}
         >
-          <span>♚</span>
-          <span>Black</span>
+          <KingIcon side="b" />
         </button>
       </div>
 

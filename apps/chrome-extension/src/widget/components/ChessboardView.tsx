@@ -3,7 +3,7 @@ import { Chessground } from 'chessground';
 import type { Api } from 'chessground/api';
 import type { Config } from 'chessground/config';
 import type { Key } from 'chessground/types';
-import type { DrawShape } from 'chessground/draw';
+import type { DrawBrush, DrawBrushes, DrawShape } from 'chessground/draw';
 import {
   EMPTY_FEN,
   START_FEN,
@@ -32,6 +32,40 @@ interface ChessboardViewProps {
   engineLines: EngineLine[];
   onPlayMove: (from: string, to: string) => void;
   onEditFen: (nextFen: string) => void;
+}
+
+const VALK_ARROW_COLOR = '#8B5E34';
+const VALK_BRUSH_LEVELS = 10;
+
+/**
+ * 10 quantized single-color Valk Bronze brushes scaling from light/thin (level 0)
+ * to dark/bold (level 9) so Chessground caches markers cleanly and updates shapes
+ * whenever relative PV evaluations shift.
+ */
+const VALK_DRAW_BRUSHES: Partial<DrawBrushes> = (() => {
+  const brushes: Record<string, DrawBrush> = {};
+  for (let i = 0; i < VALK_BRUSH_LEVELS; i++) {
+    const t = i / (VALK_BRUSH_LEVELS - 1);
+    const key = `valk${i}`;
+    brushes[key] = {
+      key,
+      color: VALK_ARROW_COLOR,
+      opacity: Number((0.28 + t * 0.58).toFixed(2)),
+      lineWidth: Number((7.5 + t * 8.0).toFixed(1)),
+    };
+  }
+  return brushes;
+})();
+
+function lineWinProbabilityForMover(line: EngineLine, turn: 'w' | 'b'): number {
+  const sign = turn === 'w' ? 1 : -1;
+  const moverScore = line.scoreValue * sign;
+  if (line.scoreType === 'mate') {
+    if (moverScore > 0) return 0.999 - Math.min(20, Math.abs(moverScore)) * 0.001;
+    return 0.001 + Math.min(20, Math.abs(moverScore)) * 0.001;
+  }
+  const cp = Math.max(-1500, Math.min(1500, moverScore));
+  return 1 / (1 + Math.exp(-0.0038 * cp));
 }
 
 const WHITE_PIECES: { role: PieceRole; glyph: string; label: string }[] = [
@@ -78,19 +112,34 @@ export function ChessboardView({
 
   const shapes = useMemo<DrawShape[]>(() => {
     if (editMode || !showArrows || engineLines.length === 0) return [];
-    const brushes = ['blue', 'green', 'yellow'] as const;
-    const out: DrawShape[] = [];
-    engineLines.slice(0, 2).forEach((line, idx) => {
+    const turn = getFenTurn(fen);
+    const lines = engineLines.slice(0, 5);
+    const probs = lines.map((l) => lineWinProbabilityForMover(l, turn));
+    const bestProb = Math.max(...probs);
+
+    const ranked: DrawShape[] = [];
+    lines.forEach((line, idx) => {
       const uci = line.pv[0];
       if (!uci || uci.length < 4) return;
-      out.push({
+      const loss = Math.max(0, bestProb - probs[idx]);
+      // Combine evaluation gap with a subtle rank hierarchy so #1 is always darkest/largest
+      const evalFactor = Math.exp(-loss * 4.5);
+      const rankFactor = idx === 0 ? 1 : Math.max(0.25, 0.86 - (idx - 1) * 0.14);
+      const weight = idx === 0 ? 1 : Math.max(0, Math.min(0.92, evalFactor * rankFactor));
+      const level = Math.max(
+        0,
+        Math.min(VALK_BRUSH_LEVELS - 1, Math.round(weight * (VALK_BRUSH_LEVELS - 1)))
+      );
+      ranked.push({
         orig: uci.slice(0, 2) as Key,
         dest: uci.slice(2, 4) as Key,
-        brush: brushes[idx] ?? 'blue',
+        brush: `valk${level}`,
       });
     });
-    return out;
-  }, [editMode, showArrows, engineLines]);
+
+    // Draw weaker lines first so the strongest (darkest & thickest) arrow renders on top
+    return ranked.reverse();
+  }, [editMode, showArrows, engineLines, fen]);
 
   useEffect(() => {
     if (!boardElRef.current) return;
@@ -182,6 +231,7 @@ export function ChessboardView({
       },
       drawable: {
         enabled: true,
+        brushes: VALK_DRAW_BRUSHES as DrawBrushes,
         autoShapes: shapes,
       },
     };
