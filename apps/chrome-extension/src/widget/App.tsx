@@ -52,6 +52,7 @@ import { ChessboardView } from './components/ChessboardView';
 import { EnginePanel } from './components/EnginePanel';
 import { FenPgnPanel } from './components/FenPgnPanel';
 import { CropModal } from './components/CropModal';
+import { BoardPicker } from './components/BoardPicker';
 
 function hasChromeExtensionRuntime(): boolean {
   return Boolean(typeof chrome !== 'undefined' && chrome.runtime?.id && chrome.runtime?.sendMessage);
@@ -702,27 +703,11 @@ export function App() {
         ) : (
           <>
             {detectedBoards.length > 1 && (
-              <div className="vl-board-picker">
-                <label htmlFor="vl-board-select" className="vl-board-picker-label">
-                  {detectedBoards.length} boards found
-                </label>
-                <select
-                  id="vl-board-select"
-                  className="vl-board-picker-select"
-                  value={selectedBoardIndex}
-                  onChange={(e) => handleSelectDetectedBoard(Number(e.target.value))}
-                >
-                  {detectedBoards.map((board, idx) => {
-                    const pieceCount = board.placement.replace(/[^a-zA-Z]/g, '').length;
-                    const sideLabel = getFenTurn(board.fen) === 'w' ? 'White' : 'Black';
-                    return (
-                      <option key={`${idx}-${board.placement}`} value={idx}>
-                        Position {idx + 1} · {sideLabel} · {pieceCount} pieces
-                      </option>
-                    );
-                  })}
-                </select>
-              </div>
+              <BoardPicker
+                boards={detectedBoards}
+                selectedIndex={selectedBoardIndex}
+                onSelect={handleSelectDetectedBoard}
+              />
             )}
 
             <div className="vl-card">
