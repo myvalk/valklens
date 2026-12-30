@@ -14,6 +14,7 @@ public struct ContentView: View {
     @State private var showCamera = false
     @State private var showSettings = false
     @State private var showEngineSettings = false
+    @State private var showBoardPicker = false
 
     private var effectiveScheme: ColorScheme {
         vm.themePreference.colorScheme ?? systemScheme
@@ -37,6 +38,10 @@ public struct ContentView: View {
                     VStack(spacing: 12) {
                         if let banner = vm.banner {
                             bannerView(banner)
+                        }
+
+                        if vm.detectedBoards.count > 1 {
+                            boardPickerView
                         }
 
                         if let timeline = vm.timeline, let pos = vm.currentPosition, let fen = vm.currentFEN {
@@ -205,10 +210,10 @@ public struct ContentView: View {
 
     private var subToolbar: some View {
         HStack(spacing: 4) {
-            // Side-to-move pill switcher
+            // Side-to-move icon-only king pill switcher
             HStack(spacing: 2) {
-                turnPillButton(side: .white, symbol: "♔", title: "White")
-                turnPillButton(side: .black, symbol: "♚", title: "Black")
+                turnPillButton(side: .white)
+                turnPillButton(side: .black)
             }
             .padding(2)
             .background(palette.surfaceContainer)
@@ -259,25 +264,24 @@ public struct ContentView: View {
         }
     }
 
-    private func turnPillButton(side: SideColor, symbol: String, title: String) -> some View {
+    private func turnPillButton(side: SideColor) -> some View {
         let active = vm.currentTurn == side
         return Button {
             vm.setTurn(side)
         } label: {
-            HStack(spacing: 3) {
-                Text(symbol).font(.system(size: 11))
-                Text(title)
-                    .font(ValkFont.sans(11.5, weight: .semibold))
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(active ? palette.surfaceLowest : .clear)
-            .foregroundStyle(active ? palette.onSurface : palette.onSurfaceVariant)
-            .clipShape(Capsule())
+            ChessPieceView(piece: BoardPiece(color: side, role: .king))
+                .frame(width: 18, height: 18)
+                .frame(width: 30, height: 26)
+                .background(active ? palette.surfaceLowest : .clear)
+                .clipShape(Capsule())
+                .overlay(
+                    Capsule()
+                        .stroke(active ? palette.outlineVariant : .clear, lineWidth: 1)
+                )
+                .opacity(active ? 1.0 : 0.6)
         }
         .buttonStyle(.plain)
+        .accessibilityLabel("\(side.label) to move")
     }
 
     private func toolbarIcon(
@@ -452,11 +456,154 @@ public struct ContentView: View {
         .buttonStyle(.plain)
     }
 
+    // MARK: - Multi-Board Visual Thumbnail Dropdown
+
+    private func describeDetectedBoard(_ item: DetectedBoardItem, index: Int, total: Int) -> (title: String, meta: String) {
+        let pieceCount = item.output.placement.filter { $0.isLetter }.count
+        let pos = ChessPosition.parse(fen: item.output.fen)
+        let turn = pos?.turn ?? .white
+        let king = turn == .white ? "♔" : "♚"
+        let posHint: String
+        if total == 2 {
+            posHint = index == 0 ? " · Left" : " · Right"
+        } else if total == 3 {
+            posHint = index == 0 ? " · Left" : (index == 1 ? " · Center" : " · Right")
+        } else {
+            posHint = ""
+        }
+        return ("Board \(index + 1)\(posHint)", "\(king) \(turn.label) · \(pieceCount) pcs")
+    }
+
+    private var boardPickerView: some View {
+        let boards = vm.detectedBoards
+        let safeIndex = boards.indices.contains(vm.selectedBoardIndex) ? vm.selectedBoardIndex : 0
+        let active = boards[safeIndex]
+        let activeDesc = describeDetectedBoard(active, index: safeIndex, total: boards.count)
+
+        return VStack(spacing: 6) {
+            Button {
+                withAnimation(.easeOut(duration: 0.16)) {
+                    showBoardPicker.toggle()
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    if let thumb = active.thumbnail {
+                        Image(uiImage: thumb)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: 24, height: 24)
+                            .clipShape(RoundedRectangle(cornerRadius: 4))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 4)
+                                    .stroke(palette.outlineVariant, lineWidth: 0.75)
+                            )
+                    }
+
+                    HStack(spacing: 6) {
+                        Text(activeDesc.title)
+                            .font(ValkFont.sans(12.5, weight: .semibold))
+                            .foregroundStyle(palette.onSurface)
+                        Text(activeDesc.meta)
+                            .font(ValkFont.mono(11))
+                            .foregroundStyle(palette.onSurfaceVariant)
+                            .lineLimit(1)
+                    }
+
+                    Spacer(minLength: 4)
+
+                    Text("\(boards.count) boards")
+                        .font(ValkFont.mono(10.5))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(palette.tertiaryContainer)
+                        .foregroundStyle(palette.onTertiaryContainer)
+                        .clipShape(Capsule())
+
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(palette.onSurfaceVariant)
+                        .rotationEffect(.degrees(showBoardPicker ? 180 : 0))
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(palette.surfaceLowest)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8)
+                        .stroke(showBoardPicker ? palette.tertiary : palette.outlineVariant, lineWidth: 1)
+                )
+            }
+            .buttonStyle(.plain)
+
+            if showBoardPicker {
+                VStack(spacing: 4) {
+                    ForEach(Array(boards.enumerated()), id: \.element.id) { idx, item in
+                        let desc = describeDetectedBoard(item, index: idx, total: boards.count)
+                        let selected = idx == safeIndex
+                        Button {
+                            vm.selectDetectedBoard(at: idx)
+                            withAnimation(.easeOut(duration: 0.14)) {
+                                showBoardPicker = false
+                            }
+                        } label: {
+                            HStack(spacing: 10) {
+                                if let thumb = item.thumbnail {
+                                    Image(uiImage: thumb)
+                                        .resizable()
+                                        .scaledToFill()
+                                        .frame(width: 38, height: 38)
+                                        .clipShape(RoundedRectangle(cornerRadius: 4))
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 4)
+                                                .stroke(palette.outlineVariant, lineWidth: 0.75)
+                                        )
+                                }
+
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(desc.title)
+                                        .font(ValkFont.sans(12.5, weight: .semibold))
+                                        .foregroundStyle(palette.onSurface)
+                                    Text(desc.meta)
+                                        .font(ValkFont.mono(11))
+                                        .foregroundStyle(palette.onSurfaceVariant)
+                                }
+
+                                Spacer(minLength: 4)
+
+                                if selected {
+                                    Image(systemName: "checkmark")
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .foregroundStyle(palette.tertiary)
+                                }
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 6)
+                            .background(selected ? palette.tertiaryContainer : .clear)
+                            .clipShape(RoundedRectangle(cornerRadius: 6))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6)
+                                    .stroke(selected ? palette.tertiary.opacity(0.45) : .clear, lineWidth: 1)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(6)
+                .background(palette.surfaceLowest)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8)
+                        .stroke(palette.outlineVariant, lineWidth: 1)
+                )
+            }
+        }
+    }
+
     // MARK: - Board Card
 
     private func boardCard(timeline: GameTimeline, position: ChessPosition) -> some View {
         VStack(spacing: 0) {
-            HStack(alignment: .top, spacing: 8) {
+            HStack(alignment: .top, spacing: 6) {
                 EvalBarView(
                     topLine: vm.stockfish.lines.first,
                     orientation: vm.orientation,
@@ -477,7 +624,9 @@ public struct ContentView: View {
                 )
             }
             .fixedSize(horizontal: false, vertical: true)
-            .padding(10)
+            .padding(.horizontal, 8)
+            .padding(.top, 8)
+            .padding(.bottom, 6)
 
             // Move navigation strip
             HStack(spacing: 4) {

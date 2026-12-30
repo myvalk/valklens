@@ -173,23 +173,65 @@ public struct ChessboardView: View {
         .frame(width: size, height: size)
     }
 
+    private func lineWinProbabilityForMover(_ line: EngineLine, turn: SideColor) -> Double {
+        let sign = turn == .white ? 1.0 : -1.0
+        let moverScore = Double(line.scoreValue) * sign
+        if line.isMate {
+            let plies = Double(min(20, abs(line.scoreValue)))
+            return moverScore > 0 ? (0.999 - plies * 0.001) : (0.001 + plies * 0.001)
+        }
+        let cp = max(-1500.0, min(1500.0, moverScore))
+        return 1.0 / (1.0 + exp(-0.0038 * cp))
+    }
+
     private func arrowsCanvas(boardSize: CGFloat, sqSize: CGFloat) -> some View {
         Canvas { context, _ in
-            let colors: [Color] = [
-                Color(red: 0/255, green: 48/255, blue: 136/255, opacity: 0.56),
-                Color(red: 21/255, green: 120/255, blue: 27/255, opacity: 0.52)
-            ]
-            for (idx, line) in engineLines.prefix(2).enumerated() {
+            let lines = Array(engineLines.prefix(5))
+            guard !lines.isEmpty else { return }
+
+            let probs = lines.map { lineWinProbabilityForMover($0, turn: position.turn) }
+            let bestProb = probs.max() ?? 0.5
+            let bronze = Color(hex: 0x8B5E34)
+
+            struct StyledArrow {
+                let from: CGPoint
+                let to: CGPoint
+                let opacity: Double
+                let strokeWidth: CGFloat
+            }
+
+            var styled: [StyledArrow] = []
+            for (idx, line) in lines.enumerated() {
                 guard let first = line.pv.first,
                       let move = ChessMove(uci: first) else { continue }
-                let fromPt = centerOf(move.from, sqSize: sqSize)
-                let toPt = centerOf(move.to, sqSize: sqSize)
+                let loss = max(0.0, bestProb - probs[idx])
+                let evalFactor = exp(-loss * 4.5)
+                let rankFactor: Double = idx == 0 ? 1.0 : max(0.25, 0.86 - Double(idx - 1) * 0.14)
+                let weight: Double = idx == 0 ? 1.0 : max(0.0, min(0.92, evalFactor * rankFactor))
+                let level = max(0, min(9, Int((weight * 9.0).rounded())))
+                let t = Double(level) / 9.0
+
+                let opacity = 0.28 + t * 0.58
+                let strokeWidth = sqSize * CGFloat((7.5 + t * 8.0) / 64.0)
+                styled.append(
+                    StyledArrow(
+                        from: centerOf(move.from, sqSize: sqSize),
+                        to: centerOf(move.to, sqSize: sqSize),
+                        opacity: opacity,
+                        strokeWidth: strokeWidth
+                    )
+                )
+            }
+
+            // Draw weaker moves first so the darkest & boldest top move renders cleanly on top
+            for arrow in styled.reversed() {
                 drawArrow(
                     in: &context,
-                    from: fromPt,
-                    to: toPt,
-                    color: colors[idx],
-                    strokeWidth: sqSize * 0.14
+                    from: arrow.from,
+                    to: arrow.to,
+                    color: bronze,
+                    opacity: arrow.opacity,
+                    strokeWidth: arrow.strokeWidth
                 )
             }
         }
@@ -201,6 +243,7 @@ public struct ChessboardView: View {
         from: CGPoint,
         to: CGPoint,
         color: Color,
+        opacity: Double,
         strokeWidth: CGFloat
     ) {
         let dx = to.x - from.x
@@ -210,24 +253,31 @@ public struct ChessboardView: View {
 
         let ux = dx / len
         let uy = dy / len
-        let headLen = strokeWidth * 2.4
-        let headHalfW = strokeWidth * 1.45
-        let shaftEnd = CGPoint(x: to.x - ux * headLen * 0.78, y: to.y - uy * headLen * 0.78)
+        // Match Chessground's bold arrowhead proportions (markerWidth 4x, length 3x strokeWidth)
+        let tipInset = strokeWidth * 0.35
+        let tip = CGPoint(x: to.x - ux * tipInset, y: to.y - uy * tipInset)
+        let headLen = strokeWidth * 2.55
+        let headHalfW = strokeWidth * 1.65
+        let shaftEnd = CGPoint(x: tip.x - ux * headLen * 0.85, y: tip.y - uy * headLen * 0.85)
 
-        var shaft = Path()
-        shaft.move(to: from)
-        shaft.addLine(to: shaftEnd)
-        context.stroke(shaft, with: .color(color), style: StrokeStyle(lineWidth: strokeWidth, lineCap: .round))
+        var layer = context
+        layer.opacity = opacity
+        layer.drawLayer { ctx in
+            var shaft = Path()
+            shaft.move(to: from)
+            shaft.addLine(to: shaftEnd)
+            ctx.stroke(shaft, with: .color(color), style: StrokeStyle(lineWidth: strokeWidth, lineCap: .round))
 
-        let base = CGPoint(x: to.x - ux * headLen, y: to.y - uy * headLen)
-        let left = CGPoint(x: base.x - uy * headHalfW, y: base.y + ux * headHalfW)
-        let right = CGPoint(x: base.x + uy * headHalfW, y: base.y - ux * headHalfW)
-        var head = Path()
-        head.move(to: to)
-        head.addLine(to: left)
-        head.addLine(to: right)
-        head.closeSubpath()
-        context.fill(head, with: .color(color))
+            let base = CGPoint(x: tip.x - ux * headLen, y: tip.y - uy * headLen)
+            let left = CGPoint(x: base.x - uy * headHalfW, y: base.y + ux * headHalfW)
+            let right = CGPoint(x: base.x + uy * headHalfW, y: base.y - ux * headHalfW)
+            var head = Path()
+            head.move(to: tip)
+            head.addLine(to: left)
+            head.addLine(to: right)
+            head.closeSubpath()
+            ctx.fill(head, with: .color(color))
+        }
     }
 
     private var editorPalette: some View {

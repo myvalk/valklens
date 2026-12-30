@@ -92,8 +92,12 @@ final class ValkLensCoreTests: XCTestCase {
         if let imgPath = ProcessInfo.processInfo.environment["VALKLENS_TEST_IMAGE"],
            let src = CGImageSourceCreateWithURL(URL(fileURLWithPath: imgPath) as CFURL, nil),
            let realCG = CGImageSourceCreateImageAtIndex(src, 0, nil) {
-            let realResult = try XCTUnwrap(recognizer.recognize(cgImage: realCG, preCropped: false))
-            print("[CoreML Real Scan] FEN=\(realResult.fen) conf=\(Int(round(realResult.confidence * 100)))% time=\(realResult.elapsedMs)ms")
+            let all = try recognizer.recognizeAll(cgImage: realCG, preCropped: false)
+            let realResult = try XCTUnwrap(all.first)
+            print("[CoreML Real Scan] count=\(all.count) FEN=\(realResult.fen) conf=\(Int(round(realResult.confidence * 100)))% time=\(realResult.elapsedMs)ms")
+            if let expectedCount = ProcessInfo.processInfo.environment["VALKLENS_EXPECTED_COUNT"].flatMap(Int.init) {
+                XCTAssertEqual(all.count, expectedCount)
+            }
             if let expected = ProcessInfo.processInfo.environment["VALKLENS_EXPECTED_PLACEMENT"] {
                 XCTAssertEqual(realResult.placement, expected)
             }
