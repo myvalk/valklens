@@ -58,13 +58,20 @@ jobs:
         id: meta
         run: |
           PKG_VERSION=$(node -p "require('./package.json').version")
-          if [ "${{ github.event_name }}" = "push" ]; then
-            TAG="${GITHUB_REF_NAME}"
-          elif [ -n "${{ inputs.tag }}" ]; then
+          if [ -n "${{ inputs.tag }}" ]; then
             TAG="${{ inputs.tag }}"
+          elif [ "${{ github.ref_type }}" = "tag" ]; then
+            TAG="${GITHUB_REF_NAME}"
           else
             TAG="v${PKG_VERSION}"
           fi
+          case "${TAG}" in
+            v*) ;;
+            *)
+              echo "Refusing invalid release tag '${TAG}' (expected v*)"
+              exit 1
+              ;;
+          esac
           echo "version=${PKG_VERSION}" >> "$GITHUB_OUTPUT"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
 
