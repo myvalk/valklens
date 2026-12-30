@@ -1,14 +1,67 @@
+# OS & Editor
+.DS_Store
+.AppleDouble
+.LSOverride
+*.swp
+*.swo
+*~
+.idea/
+.env
+.env.local
+.env.*.local
+*.log
+npm-debug.log*
+
+# Node / TypeScript / Vite / Chrome Extension
 node_modules/
 dist/
-.DS_Store
-*.log
+coverage/
+.vite/
+*.tsbuildinfo
 *.zip
-.build/
-xcuserdata/
-*.xcuserstate
-DerivedData/
-*.nnue
+*.crx
+*.pem
+
+# Generated Chrome extension runtime assets (recreated by prepare:assets)
 apps/chrome-extension/public/models/
 apps/chrome-extension/public/engine/
 apps/chrome-extension/public/ort/
 apps/chrome-extension/public/icons/
+
+# iOS / Xcode / Swift Package Manager
+DerivedData/
+build/
+.build/
+.swiftpm/
+xcuserdata/
+*.xcuserstate
+*.xcuserdatad
+*.moved-aside
+*.pbxuser
+*.mode1v3
+*.mode2v3
+*.perspectivev3
+*.xccheckout
+*.xcscmblueprint
+*.xcarchive
+*.xcresult
+*.ipa
+*.dSYM.zip
+*.dSYM
+*.hmap
+*.xcconfig.local
+
+# Apple signing & store credentials
+*.mobileprovision
+*.p12
+*.cer
+*.p8
+
+# Stockfish NNUE weights (downloaded via apps/ios/scripts/download-nnue.sh)
+*.nnue
+
+# Python tooling / virtualenvs
+.venv/
+venv/
+__pycache__/
+*.pyc
