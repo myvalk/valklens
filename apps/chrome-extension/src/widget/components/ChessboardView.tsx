@@ -142,14 +142,19 @@ export function ChessboardView({
   }, [editMode, showArrows, engineLines, fen]);
 
   useEffect(() => {
-    if (!boardElRef.current) return;
-    const api = Chessground(boardElRef.current, {
+    const el = boardElRef.current;
+    if (!el) return;
+    const api = Chessground(el, {
       fen,
       orientation,
       coordinates: true,
       animation: { enabled: true, duration: 150 },
       highlight: { lastMove: true, check: true },
       draggable: { enabled: true, showGhost: true },
+      drawable: {
+        enabled: true,
+        brushes: VALK_DRAW_BRUSHES as DrawBrushes,
+      },
       events: {
         move: (orig, dest) => {
           const { editMode: isEdit, fen: currentFen } = latestRef.current;
@@ -191,8 +196,23 @@ export function ChessboardView({
       },
     });
 
+    // Chessground memoizes board.getBoundingClientRect() and only clears it on
+    // window scroll/resize or element resize. When banners or the multi-board
+    // picker mount/unmount above the board, its Y offset shifts without resizing,
+    // offsetting click/drag hit-testing. Clear the cached rect in the capture
+    // phase right before Chessground handles any pointer/mouse/touch start.
+    const refreshBounds = () => {
+      api.state.dom.bounds.clear();
+    };
+    el.addEventListener('pointerdown', refreshBounds, { capture: true, passive: true });
+    el.addEventListener('mousedown', refreshBounds, { capture: true, passive: true });
+    el.addEventListener('touchstart', refreshBounds, { capture: true, passive: true });
+
     cgRef.current = api;
     return () => {
+      el.removeEventListener('pointerdown', refreshBounds, { capture: true });
+      el.removeEventListener('mousedown', refreshBounds, { capture: true });
+      el.removeEventListener('touchstart', refreshBounds, { capture: true });
       api.destroy();
       cgRef.current = null;
     };
@@ -232,12 +252,18 @@ export function ChessboardView({
       drawable: {
         enabled: true,
         brushes: VALK_DRAW_BRUSHES as DrawBrushes,
-        autoShapes: shapes,
       },
     };
 
+    api.state.dom.bounds.clear();
     api.set(config);
-  }, [fen, orientation, lastMove, editMode, editorTool, shapes]);
+  }, [fen, orientation, lastMove, editMode, editorTool]);
+
+  useEffect(() => {
+    const api = cgRef.current;
+    if (!api) return;
+    api.setAutoShapes(shapes);
+  }, [shapes]);
 
   const isSelected = (color: Orientation, role: PieceRole) =>
     editorTool.kind === 'piece' &&
