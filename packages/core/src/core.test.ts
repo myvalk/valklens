@@ -9,6 +9,7 @@ import {
   getLichessAnalysisUrl,
   hasBothKings,
   inferCastlingRights,
+  inferTurnFromLastMove,
   loadTimelineFromPgn,
   normalizeFen,
   pieceMapToFen,
@@ -125,5 +126,69 @@ describe('@valklens/core export URLs', () => {
       'https://www.chess.com/analysis?fen='
     );
     expect(getChessComAnalysisUrl(START_FEN, 'black')).toContain('flip=true');
+  });
+});
+
+describe('@valklens/core last-move turn inference', () => {
+  function makeSyntheticBoard(
+    highlights: { r: number; c: number; rgb: [number, number, number] }[] = []
+  ) {
+    const size = 256;
+    const sq = size / 8;
+    const rgba = new Uint8Array(size * size * 4);
+    const hlMap = new Map(highlights.map((h) => [`${h.r},${h.c}`, h.rgb]));
+    for (let y = 0; y < size; y++) {
+      const r = Math.floor(y / sq);
+      for (let x = 0; x < size; x++) {
+        const c = Math.floor(x / sq);
+        const rgb =
+          hlMap.get(`${r},${c}`) ?? ((r + c) % 2 === 0 ? [240, 217, 181] : [181, 136, 99]);
+        const off = (y * size + x) * 4;
+        rgba[off] = rgb[0];
+        rgba[off + 1] = rgb[1];
+        rgba[off + 2] = rgb[2];
+        rgba[off + 3] = 255;
+      }
+    }
+    return { rgba, width: size, height: size };
+  }
+
+  it('infers White to move when Black moved last (highlighted g1 -> h1)', () => {
+    const img = makeSyntheticBoard([
+      { r: 7, c: 6, rgb: [170, 162, 58] }, // g1 empty
+      { r: 7, c: 7, rgb: [205, 210, 106] }, // h1 black rook
+    ]);
+    const turn = inferTurnFromLastMove(
+      img,
+      { x0: 0, y0: 0, x1: 256, y1: 256 },
+      '8/8/5k2/6RK/5P1P/8/8/7r',
+      'white'
+    );
+    expect(turn).toBe('w');
+  });
+
+  it('infers Black to move when White moved last (highlighted e7 -> e8)', () => {
+    const img = makeSyntheticBoard([
+      { r: 1, c: 4, rgb: [186, 202, 68] }, // e7 empty
+      { r: 0, c: 4, rgb: [246, 246, 105] }, // e8 white rook
+    ]);
+    const turn = inferTurnFromLastMove(
+      img,
+      { x0: 0, y0: 0, x1: 256, y1: 256 },
+      '4R3/8/5k2/7K/5P1P/8/8/6r1',
+      'white'
+    );
+    expect(turn).toBe('b');
+  });
+
+  it('returns null when no last-move highlight is present', () => {
+    const img = makeSyntheticBoard([]);
+    const turn = inferTurnFromLastMove(
+      img,
+      { x0: 0, y0: 0, x1: 256, y1: 256 },
+      START_FEN.split(' ')[0],
+      'white'
+    );
+    expect(turn).toBeNull();
   });
 });

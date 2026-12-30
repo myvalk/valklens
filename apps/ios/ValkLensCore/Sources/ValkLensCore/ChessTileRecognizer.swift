@@ -99,7 +99,8 @@ public final class ChessTileRecognizer: @unchecked Sendable {
         }
 
         let padPx = preCropped ? 16 : 0
-        let originalGray = try renderToGray(cgImage: cgImage, padPx: padPx)
+        let originalBuffers = try renderToBuffers(cgImage: cgImage, padPx: padPx)
+        let originalGray = originalBuffers.gray
         var workingData = originalGray.data
         let imgW = originalGray.width
         let imgH = originalGray.height
@@ -170,8 +171,9 @@ public final class ChessTileRecognizer: @unchecked Sendable {
             return unique
         }
 
-        func classifyAndAdd(_ box: BoardCorners, overrideGray: GrayImage? = nil, boxPadPx: Int = padPx) throws -> Bool {
-            let srcGray = overrideGray ?? originalGray
+        func classifyAndAdd(_ box: BoardCorners, overrideBuffers: (gray: GrayImage, rgba: [UInt8])? = nil, boxPadPx: Int = padPx) throws -> Bool {
+            let srcBuffers = overrideBuffers ?? originalBuffers
+            let srcGray = srcBuffers.gray
             let snapped = ChessboardDetector.snapCorners(srcGray, box: box)
             let readA = try classifyTiles(srcGray, corners: box)
             let readB = (snapped == box) ? nil : try classifyTiles(srcGray, corners: snapped)
@@ -190,8 +192,17 @@ public final class ChessTileRecognizer: @unchecked Sendable {
             }
 
             let resolved = ChessboardDetector.resolveOrientation(bestRead.placement)
-            let pos = ChessPosition.parse(fen: resolved.placement, defaultTurn: defaultTurn)?.resolvingCheckTurn()
-            let fullFEN = pos?.fen ?? "\(resolved.placement) \(defaultTurn.rawValue) - - 0 1"
+            let detectedTurn = LastMoveTurnDetector.inferTurn(
+                rgba: srcBuffers.rgba,
+                width: srcGray.width,
+                height: srcGray.height,
+                corners: bestBox,
+                placement: resolved.placement,
+                orientation: resolved.orientation
+            )
+            let effectiveTurn = detectedTurn ?? defaultTurn
+            let pos = ChessPosition.parse(fen: resolved.placement, defaultTurn: effectiveTurn)?.resolvingCheckTurn()
+            let fullFEN = pos?.fen ?? "\(resolved.placement) \(effectiveTurn.rawValue) - - 0 1"
             let elapsedMs = Int(round((CFAbsoluteTimeGetCurrent() - start) * 1000))
 
             let nx = max(0.0, min(1.0, Double(bestBox.x0 - boxPadPx) / Double(contentW)))
@@ -200,7 +211,7 @@ public final class ChessTileRecognizer: @unchecked Sendable {
             let nh = max(0.01, min(1.0 - ny, Double(bestBox.y1 - bestBox.y0) / Double(contentH)))
 
             acceptedCorners.append(bestBox)
-            if overrideGray == nil {
+            if overrideBuffers == nil {
                 maskWorking(bestBox, margin: 6)
             }
 
@@ -225,9 +236,9 @@ public final class ChessTileRecognizer: @unchecked Sendable {
             if let match = scan {
                 _ = try classifyAndAdd(match.corners)
             } else {
-                let rawGray = try renderToGray(cgImage: cgImage, padPx: 0)
-                let fullCorners = BoardCorners(x0: 0, y0: 0, x1: rawGray.width, y1: rawGray.height)
-                _ = try classifyAndAdd(fullCorners, overrideGray: rawGray, boxPadPx: 0)
+                let rawBuffers = try renderToBuffers(cgImage: cgImage, padPx: 0)
+                let fullCorners = BoardCorners(x0: 0, y0: 0, x1: rawBuffers.gray.width, y1: rawBuffers.gray.height)
+                _ = try classifyAndAdd(fullCorners, overrideBuffers: rawBuffers, boxPadPx: 0)
             }
         } else {
             // Phase 1: Iterative full-frame multi-candidate passes
@@ -301,7 +312,7 @@ public final class ChessTileRecognizer: @unchecked Sendable {
         return results
     }
 
-    private func renderToGray(cgImage: CGImage, padPx: Int) throws -> GrayImage {
+    private func renderToBuffers(cgImage: CGImage, padPx: Int) throws -> (gray: GrayImage, rgba: [UInt8]) {
         let rawW = cgImage.width
         let rawH = cgImage.height
         let scale = min(1.0, Double(maxDetectDim) / Double(max(rawW, rawH)))
@@ -335,9 +346,10 @@ public final class ChessTileRecognizer: @unchecked Sendable {
         }
 
         guard ok else { throw RecognizerError.imageRenderFailed }
-        return rgba.withUnsafeBufferPointer { buf in
+        let gray = rgba.withUnsafeBufferPointer { buf in
             ChessboardDetector.rgbaToGray(buf.baseAddress!, width: cw, height: ch)
         }
+        return (gray, rgba)
     }
 
     /// Writes [64, 1024] Float tiles respecting MLMultiArray strides and IOSurface locking.
