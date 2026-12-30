@@ -44,14 +44,16 @@ public final class StockfishEngineService {
     private var engine: Engine?
     private var isStarting = false
     private var listenTask: Task<Void, Never>?
+    private var dispatchTask: Task<Void, Never>?
 
-    /// Desired FEN to search once any in-flight search finishes its stop/isready barrier.
-    private var pendingFEN: String?
-    /// True between sending `stop` + `isready` and receiving `readyok`.
-    /// While true, all stale `info` and `bestmove` messages from the cancelled search are ignored.
-    private var waitingForReadyBarrier = false
+    /// True whenever the user wants active analysis (independent of whether a search finished depth).
+    private var analysisActive = false
+    /// True once `position` + `go` has been sent for `activePosition`.
+    private var acceptingInfo = false
+    private var activeFEN: String?
+    private var activePosition: ChessPosition?
+    private var activeLegalUCIs: Set<String> = []
 
-    private var activeTurn: SideColor = .white
     private var multiPV: Int = 2
     private var appliedMultiPV: Int?
     private var targetDepth: Int = 16
@@ -77,9 +79,8 @@ public final class StockfishEngineService {
         self.infinite = infinite
         self.hashMB = clampedHash
 
-        if changed, let fen = pendingFEN, isRunning {
-            // Re-run search cleanly through the stop -> isready barrier
-            requestBarrierSearch(fen: fen)
+        if changed, analysisActive, let fen = activeFEN {
+            scheduleSearch(fen: fen)
         }
     }
 
@@ -100,23 +101,38 @@ public final class StockfishEngineService {
         }
 
         error = nil
-        activeTurn = pos.turn
-        pendingFEN = fen
+        analysisActive = true
+        activeFEN = fen
+        activePosition = pos
+        activeLegalUCIs = Set(pos.legalMoves().map(\.uci))
         depth = 0
         lines = []
+
+        if activeLegalUCIs.isEmpty {
+            // Checkmate or stalemate — no moves to search
+            isRunning = false
+            acceptingInfo = false
+            return
+        }
+
         isRunning = true
 
         if isReady {
-            requestBarrierSearch(fen: fen)
+            scheduleSearch(fen: fen)
         } else {
             startEngineIfNeeded()
         }
     }
 
     public func stop() {
-        pendingFEN = nil
+        analysisActive = false
+        acceptingInfo = false
         isRunning = false
-        waitingForReadyBarrier = false
+        activeFEN = nil
+        activePosition = nil
+        activeLegalUCIs = []
+        dispatchTask?.cancel()
+        dispatchTask = nil
         guard let engine, isReady else { return }
         Task {
             await engine.send(command: .stop)
@@ -124,15 +140,13 @@ public final class StockfishEngineService {
     }
 
     public func shutdown() {
-        pendingFEN = nil
-        waitingForReadyBarrier = false
+        stop()
         listenTask?.cancel()
         listenTask = nil
         let old = engine
         engine = nil
         isReady = false
         isStarting = false
-        isRunning = false
         appliedHashMB = nil
         appliedMultiPV = nil
         Task {
@@ -143,22 +157,19 @@ public final class StockfishEngineService {
     private func startEngineIfNeeded() {
         guard !isStarting && !isReady else { return }
         isStarting = true
-        waitingForReadyBarrier = true
+        acceptingInfo = false
 
         let sf = Engine(type: .stockfish)
         self.engine = sf
 
         listenTask?.cancel()
         listenTask = Task { [weak self] in
-            // ChessKitEngine runs `uci -> uciok -> isready -> readyok` and invokes
-            // performInitialSetup immediately before yielding `.readyok` on responseStream.
             await sf.start(multipv: self?.multiPV ?? 2)
 
             guard let stream = await sf.responseStream else {
                 await MainActor.run {
                     self?.isStarting = false
                     self?.isRunning = false
-                    self?.waitingForReadyBarrier = false
                     self?.error = "Failed to open Stockfish response stream."
                 }
                 return
@@ -171,40 +182,48 @@ public final class StockfishEngineService {
         }
     }
 
-    private func requestBarrierSearch(fen: String) {
-        pendingFEN = fen
+    /// Cancels any previous search, waits briefly for ChessKitEngine's async response tasks
+    /// to flush stale output, then sends the new position and `go` command.
+    private func scheduleSearch(fen: String) {
+        dispatchTask?.cancel()
+        acceptingInfo = false
         depth = 0
         lines = []
         isRunning = true
 
         guard let engine, isReady else { return }
-        // If a barrier is already in flight, updating pendingFEN is enough:
-        // when `.readyok` arrives it will start searching the latest pendingFEN.
-        if waitingForReadyBarrier { return }
 
-        waitingForReadyBarrier = true
-        Task {
+        dispatchTask = Task { [weak self] in
             guard await engine.isRunning else { return }
             await engine.send(command: .stop)
-            await engine.send(command: .isready)
-        }
-    }
 
-    private func startSearchNow(engine: Engine, fen: String) async {
-        guard await engine.isRunning else { return }
-        if appliedHashMB != hashMB {
-            appliedHashMB = hashMB
-            await engine.send(command: .setoption(id: "Hash", value: "\(hashMB)"))
-        }
-        if appliedMultiPV != multiPV {
-            appliedMultiPV = multiPV
-            await engine.send(command: .setoption(id: "MultiPV", value: "\(multiPV)"))
-        }
-        await engine.send(command: .position(.fen(fen)))
-        if infinite {
-            await engine.send(command: .go(infinite: true))
-        } else {
-            await engine.send(command: .go(depth: targetDepth))
+            // Allow Stockfish and ChessKitEngine's per-line Tasks to drain any trailing
+            // `info` / `bestmove` from the cancelled search before launching the new one.
+            try? await Task.sleep(for: .milliseconds(70))
+            guard let self, !Task.isCancelled, self.analysisActive, self.activeFEN == fen else {
+                return
+            }
+
+            if self.appliedHashMB != self.hashMB {
+                self.appliedHashMB = self.hashMB
+                await engine.send(command: .setoption(id: "Hash", value: "\(self.hashMB)"))
+            }
+            if self.appliedMultiPV != self.multiPV {
+                self.appliedMultiPV = self.multiPV
+                await engine.send(command: .setoption(id: "MultiPV", value: "\(self.multiPV)"))
+            }
+
+            self.lines = []
+            self.depth = 0
+            self.isRunning = true
+            self.acceptingInfo = true
+
+            await engine.send(command: .position(.fen(fen)))
+            if self.infinite {
+                await engine.send(command: .go(infinite: true))
+            } else {
+                await engine.send(command: .go(depth: self.targetDepth))
+            }
         }
     }
 
@@ -214,22 +233,26 @@ public final class StockfishEngineService {
             if !isReady {
                 isReady = true
                 isStarting = false
-            }
-            // The previous search (if any) has completely stopped and flushed its bestmove.
-            waitingForReadyBarrier = false
-            if isRunning, let fen = pendingFEN {
-                Task {
-                    await startSearchNow(engine: engine, fen: fen)
+                if analysisActive, let fen = activeFEN {
+                    scheduleSearch(fen: fen)
                 }
             }
 
         case .info(let info):
-            // Ignore trailing info packets from a cancelled previous search
-            guard isRunning, !waitingForReadyBarrier else { return }
-            guard let score = info.score, let pv = info.pv, !pv.isEmpty else { return }
+            guard analysisActive, acceptingInfo else { return }
+            guard let pos = activePosition,
+                  let score = info.score,
+                  let pv = info.pv,
+                  let firstUCI = pv.first?.lowercased(),
+                  activeLegalUCIs.contains(firstUCI) else {
+                // Drops any stale info packet from a previous position whose first move
+                // is not legal in the current position.
+                return
+            }
+
             let d = info.depth ?? depth
             let mpv = info.multipv ?? 1
-            let sign = activeTurn == .white ? 1 : -1
+            let sign = pos.turn == .white ? 1 : -1
 
             let isMate: Bool
             let rawVal: Int
@@ -257,9 +280,11 @@ public final class StockfishEngineService {
             lines = next
             depth = max(depth, d)
 
-        case .bestmove:
-            // Only mark search complete if we aren't waiting for a stop/isready barrier
-            if !waitingForReadyBarrier {
+        case .bestmove(let move, _):
+            // Only mark search done if this bestmove actually belongs to the current position
+            guard acceptingInfo else { return }
+            let normalized = move.lowercased()
+            if normalized == "(none)" || activeLegalUCIs.contains(normalized) {
                 isRunning = false
             }
 
