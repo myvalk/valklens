@@ -9,6 +9,7 @@ import {
 } from '@scoriiu/fenshot';
 import {
   normalizeFen,
+  resolveCheckTurn,
   type Orientation,
   type RecognitionOptions,
   type RecognitionResult,
@@ -188,7 +189,7 @@ export async function recognizeChessboardImage(
       orientation = resolved.orientation;
     }
 
-    const fen = normalizeFen(finalPlacement, defaultTurn);
+    const fen = resolveCheckTurn(normalizeFen(finalPlacement, defaultTurn));
     const elapsedMs = Math.round(performance.now() - t0);
 
     return {

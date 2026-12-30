@@ -1,0 +1,3 @@
+// Local code-signing override (gitignored).
+// Copy Signing.xcconfig.local.example to Signing.xcconfig.local and set DEVELOPMENT_TEAM.
+#include? "Signing.xcconfig.local"

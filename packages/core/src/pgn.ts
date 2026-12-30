@@ -1,5 +1,5 @@
 import { Chess } from 'chess.js';
-import { START_FEN, hasBothKings, normalizeFen } from './fen.js';
+import { START_FEN, getFenTurn, hasBothKings, normalizeFen, setFenTurn, type SideColor } from './fen.js';
 
 export interface MoveRecord {
   san: string;
@@ -84,6 +84,71 @@ export function getLegalDests(fen: string): Map<string, string[]> {
     // Non-playable / editor position (e.g., illegal check state)
   }
   return dests;
+}
+
+export function getLegalUciMoves(fen: string): Set<string> {
+  const legal = new Set<string>();
+  if (!hasBothKings(fen)) return legal;
+  try {
+    const chess = new Chess(fen);
+    const moves = chess.moves({ verbose: true });
+    for (const m of moves) {
+      legal.add(`${m.from}${m.to}${m.promotion ?? ''}`);
+    }
+  } catch {
+    // Non-playable / editor position
+  }
+  return legal;
+}
+
+/**
+ * If a scanned FEN has the non-moving side's king in check while the moving side's
+ * king is not in check, flips side-to-move to the checked side.
+ */
+export function resolveCheckTurn(fen: string): string {
+  if (!hasBothKings(fen)) return fen;
+  try {
+    const opposite: SideColor = getFenTurn(fen) === 'w' ? 'b' : 'w';
+    const flipped = setFenTurn(fen, opposite);
+    const usInCheck = new Chess(fen).inCheck();
+    const themInCheck = new Chess(flipped).inCheck();
+    if (themInCheck && !usInCheck) {
+      return flipped;
+    }
+    return fen;
+  } catch {
+    return fen;
+  }
+}
+
+/**
+ * Validates that a FEN is safe to send to Stockfish (both kings present, no pawns on
+ * rank 1/8, and the non-moving side's king is not in check).
+ */
+export function validatePositionForEngine(fen: string): string | null {
+  if (!hasBothKings(fen)) {
+    return 'Both kings must be on the board to run Stockfish.';
+  }
+  const placement = fen.trim().split(/\s+/)[0] ?? '';
+  const ranks = placement.split('/');
+  if (ranks.length === 8 && (/[pP]/.test(ranks[0]) || /[pP]/.test(ranks[7]))) {
+    return 'Illegal position: pawns cannot be on rank 1 or 8.';
+  }
+  try {
+    const opposite: SideColor = getFenTurn(fen) === 'w' ? 'b' : 'w';
+    const usInCheck = new Chess(fen).inCheck();
+    const themInCheck = new Chess(setFenTurn(fen, opposite)).inCheck();
+    if (themInCheck) {
+      if (usInCheck) {
+        return 'Illegal position: both kings are in check.';
+      }
+      const sideName = opposite === 'w' ? 'White' : 'Black';
+      return `${sideName}'s king is in check — switch turn to ${sideName} to run Stockfish.`;
+    }
+    return null;
+  } catch {
+    return 'Illegal position: check king placement before running Stockfish.';
+  }
 }
 
 export function timelineToPgn(timeline: GameTimeline): string {

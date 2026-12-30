@@ -1,4 +1,4 @@
-import { getFenTurn, hasBothKings } from '@valklens/core';
+import { getFenTurn, getLegalUciMoves, validatePositionForEngine } from '@valklens/core';
 
 export interface EngineLine {
   multipv: number;
@@ -14,6 +14,7 @@ export interface EngineStatus {
   running: boolean;
   depth: number;
   lines: EngineLine[];
+  fen?: string;
   bestMove?: string;
   error?: string;
 }
@@ -32,9 +33,22 @@ export class StockfishController {
   private listeners = new Set<StatusListener>();
   private currentFen: string | null = null;
   private currentTurn: 'w' | 'b' = 'w';
+  private activeLegalUcis = new Set<string>();
   private multiPv = 2;
-  private targetDepth = 18;
-  private searchGen = 0;
+  private appliedMultiPv: number | null = null;
+  private targetDepth = 16;
+  private infinite = false;
+  private hashMb = 32;
+  private appliedHashMb: number | null = null;
+
+  /**
+   * Single-threaded Stockfish WASM executes `isready` and `position` immediately
+   * even while a `go` search is unwinding, so we MUST wait for the active search's
+   * `bestmove` before sending `position fen ...` and the next `go ...`.
+   */
+  private searchInFlight = false;
+  private stoppingForRestart = false;
+  private pendingSearch = false;
 
   private state: EngineStatus = {
     ready: false,
@@ -71,6 +85,9 @@ export class StockfishController {
       };
 
       worker.onerror = (err) => {
+        this.searchInFlight = false;
+        this.stoppingForRestart = false;
+        this.pendingSearch = false;
         this.emit({
           running: false,
           ready: false,
@@ -90,6 +107,9 @@ export class StockfishController {
 
   private handleUciLine(line: string): void {
     if (line === 'uciok') {
+      this.appliedHashMb = this.hashMb;
+      this.appliedMultiPv = this.multiPv;
+      this.worker?.postMessage(`setoption name Hash value ${this.hashMb}`);
       this.worker?.postMessage(`setoption name MultiPV value ${this.multiPv}`);
       this.worker?.postMessage('isready');
       return;
@@ -97,22 +117,36 @@ export class StockfishController {
 
     if (line === 'readyok') {
       this.emit({ ready: true, error: undefined });
-      if (this.currentFen) {
-        this.startCurrentSearch();
+      if (this.pendingSearch && !this.searchInFlight && this.currentFen) {
+        this.startPendingSearch();
       }
       return;
     }
 
     if (line.startsWith('info ') && line.includes(' pv ') && line.includes(' score ')) {
+      if (
+        this.stoppingForRestart ||
+        this.pendingSearch ||
+        !this.searchInFlight ||
+        !this.state.running
+      ) {
+        return;
+      }
       const parsed = this.parseInfoLine(line);
       if (!parsed) return;
 
+      const firstMove = parsed.pv[0];
+      if (!firstMove || !this.activeLegalUcis.has(firstMove)) {
+        return;
+      }
+
       const updated = this.state.lines
-        .filter((l) => l.multipv !== parsed.multipv)
+        .filter((l) => l.multipv !== parsed.multipv && l.multipv <= this.multiPv)
         .concat(parsed)
         .sort((a, b) => a.multipv - b.multipv);
 
       this.emit({
+        fen: this.currentFen ?? undefined,
         depth: Math.max(this.state.depth, parsed.depth),
         lines: updated,
         bestMove: updated[0]?.pv[0] ?? this.state.bestMove,
@@ -121,10 +155,28 @@ export class StockfishController {
     }
 
     if (line.startsWith('bestmove ')) {
+      this.searchInFlight = false;
+      const wasStopping = this.stoppingForRestart;
+      this.stoppingForRestart = false;
+
+      if (this.pendingSearch && this.currentFen) {
+        // The interrupted search has now fully exited; start the queued search cleanly.
+        this.startPendingSearch();
+        return;
+      }
+
+      if (wasStopping || !this.state.running) {
+        return;
+      }
+
       const move = line.split(/\s+/)[1];
+      const legalBest =
+        move && move !== '(none)' && this.activeLegalUcis.has(move)
+          ? move
+          : this.state.bestMove;
       this.emit({
         running: false,
-        bestMove: move && move !== '(none)' ? move : this.state.bestMove,
+        bestMove: legalBest,
       });
     }
   }
@@ -152,36 +204,60 @@ export class StockfishController {
     return { multipv, depth, scoreType, scoreValue, pv };
   }
 
-  configure(options: { multiPv?: number; depth?: number }): void {
-    const prevMultiPv = this.multiPv;
-    if (options.multiPv) this.multiPv = Math.max(1, Math.min(3, options.multiPv));
-    if (options.depth) this.targetDepth = Math.max(8, Math.min(24, options.depth));
+  configure(options: {
+    multiPv?: number;
+    depth?: number;
+    infinite?: boolean;
+    hashMb?: number;
+  }): void {
+    const nextMultiPv =
+      options.multiPv !== undefined ? Math.max(1, Math.min(5, options.multiPv)) : this.multiPv;
+    const nextDepth =
+      options.depth !== undefined ? Math.max(10, Math.min(24, options.depth)) : this.targetDepth;
+    const nextInfinite = options.infinite !== undefined ? options.infinite : this.infinite;
+    const nextHashMb =
+      options.hashMb !== undefined ? Math.max(16, Math.min(128, options.hashMb)) : this.hashMb;
 
-    if (this.worker && this.state.ready && prevMultiPv !== this.multiPv) {
-      this.worker.postMessage('stop');
-      this.worker.postMessage(`setoption name MultiPV value ${this.multiPv}`);
-      if (this.currentFen && this.state.running) {
-        this.startCurrentSearch();
-      }
-    }
+    this.multiPv = nextMultiPv;
+    this.targetDepth = nextDepth;
+    this.infinite = nextInfinite;
+    this.hashMb = nextHashMb;
   }
 
   analyze(fen: string): void {
-    if (!hasBothKings(fen)) {
+    const validationError = validatePositionForEngine(fen);
+    if (validationError) {
       this.stop();
       this.emit({
+        fen,
         lines: [],
         depth: 0,
         bestMove: undefined,
-        error: 'Both kings must be on the board to run Stockfish.',
+        error: validationError,
+      });
+      return;
+    }
+
+    const legalUcis = getLegalUciMoves(fen);
+    if (legalUcis.size === 0) {
+      this.stop();
+      this.emit({
+        fen,
+        running: false,
+        depth: 0,
+        lines: [],
+        bestMove: undefined,
+        error: undefined,
       });
       return;
     }
 
     this.currentFen = fen;
     this.currentTurn = getFenTurn(fen);
-    this.searchGen++;
+    this.activeLegalUcis = legalUcis;
+    this.pendingSearch = true;
     this.emit({
+      fen,
       running: true,
       depth: 0,
       lines: [],
@@ -190,21 +266,44 @@ export class StockfishController {
     });
 
     this.ensureWorker();
-    if (this.state.ready) {
-      this.startCurrentSearch();
+    if (!this.state.ready) {
+      return;
+    }
+
+    if (this.searchInFlight) {
+      if (!this.stoppingForRestart) {
+        this.stoppingForRestart = true;
+        this.worker?.postMessage('stop');
+      }
+    } else {
+      this.startPendingSearch();
     }
   }
 
-  private startCurrentSearch(): void {
+  private startPendingSearch(): void {
     if (!this.worker || !this.currentFen) return;
-    this.worker.postMessage('stop');
+    this.pendingSearch = false;
+    this.stoppingForRestart = false;
+
+    if (this.appliedHashMb !== this.hashMb) {
+      this.appliedHashMb = this.hashMb;
+      this.worker.postMessage(`setoption name Hash value ${this.hashMb}`);
+    }
+    if (this.appliedMultiPv !== this.multiPv) {
+      this.appliedMultiPv = this.multiPv;
+      this.worker.postMessage(`setoption name MultiPV value ${this.multiPv}`);
+    }
     this.worker.postMessage(`position fen ${this.currentFen}`);
-    this.worker.postMessage(`go depth ${this.targetDepth}`);
+    this.searchInFlight = true;
+    this.worker.postMessage(this.infinite ? 'go infinite' : `go depth ${this.targetDepth}`);
   }
 
   stop(): void {
     this.currentFen = null;
-    if (this.worker) {
+    this.activeLegalUcis = new Set();
+    this.pendingSearch = false;
+    if (this.worker && this.searchInFlight && !this.stoppingForRestart) {
+      this.stoppingForRestart = true;
       this.worker.postMessage('stop');
     }
     this.emit({ running: false });
@@ -216,11 +315,16 @@ export class StockfishController {
       this.worker = null;
     }
     this.currentFen = null;
+    this.activeLegalUcis = new Set();
+    this.searchInFlight = false;
+    this.stoppingForRestart = false;
+    this.pendingSearch = false;
     this.emit({
       ready: false,
       running: false,
       depth: 0,
       lines: [],
+      fen: undefined,
       bestMove: undefined,
     });
   }

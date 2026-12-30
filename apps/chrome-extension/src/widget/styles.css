@@ -776,6 +776,117 @@ body,
   gap: 8px;
 }
 
+.vl-engine-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.vl-engine-drawer {
+  margin-top: 9px;
+  padding-top: 9px;
+  border-top: 1px solid var(--vl-outline-variant);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  animation: vl-fade-in var(--vl-ease-enter);
+}
+
+.vl-drawer-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.vl-drawer-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--vl-on-surface-variant);
+  white-space: nowrap;
+}
+
+.vl-drawer-mono {
+  font-family: var(--vl-font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11.5px;
+  min-width: 28px;
+  text-align: right;
+  color: var(--vl-on-surface);
+}
+
+.vl-seg-group {
+  display: inline-flex;
+  align-items: center;
+  background: var(--vl-surface-low);
+  border: 1px solid var(--vl-outline-variant);
+  border-radius: var(--vl-radius-default);
+  padding: 2px;
+  gap: 2px;
+}
+
+.vl-seg-btn {
+  border: 0;
+  background: transparent;
+  color: var(--vl-on-surface-variant);
+  font-family: var(--vl-font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  font-weight: 500;
+  padding: 3px 7px;
+  border-radius: var(--vl-radius-sm);
+  cursor: pointer;
+  transition: background var(--vl-ease), color var(--vl-ease);
+}
+
+.vl-seg-btn:hover {
+  color: var(--vl-on-surface);
+}
+
+.vl-seg-btn.vl-active {
+  background: var(--vl-primary);
+  color: var(--vl-on-primary);
+}
+
+.vl-depth-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  justify-content: flex-end;
+}
+
+.vl-range {
+  width: 96px;
+  accent-color: var(--vl-tertiary);
+  cursor: pointer;
+}
+
+.vl-range:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.vl-inf-btn {
+  border: 1px solid var(--vl-outline-variant);
+  background: var(--vl-surface-low);
+  color: var(--vl-on-surface-variant);
+  width: 26px;
+  height: 24px;
+  border-radius: var(--vl-radius-sm);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background var(--vl-ease), color var(--vl-ease), border-color var(--vl-ease);
+}
+
+.vl-inf-btn.vl-active {
+  background: var(--vl-tertiary);
+  border-color: var(--vl-tertiary);
+  color: var(--vl-on-tertiary);
+}
+
 .vl-engine-meta {
   display: flex;
   align-items: center;

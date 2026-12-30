@@ -6,7 +6,9 @@ export interface ValkLensSettings {
   theme: ThemePreference;
   autoRunEngine: boolean;
   engineDepth: number;
+  infiniteAnalysis: boolean;
   multiPv: number;
+  hashMb: number;
   showBestMoveArrow: boolean;
 }
 
@@ -15,7 +17,9 @@ export const DEFAULT_SETTINGS: ValkLensSettings = {
   theme: 'system',
   autoRunEngine: false,
   engineDepth: 16,
+  infiniteAnalysis: false,
   multiPv: 2,
+  hashMb: 32,
   showBestMoveArrow: true,
 };
 

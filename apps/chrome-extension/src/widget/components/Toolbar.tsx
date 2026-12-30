@@ -176,45 +176,6 @@ export function Toolbar({
               onChange={(e) => onUpdateSettings({ autoRunEngine: e.target.checked })}
             />
           </label>
-
-          <label className="vl-setting-row">
-            <span>Best-move arrows</span>
-            <input
-              type="checkbox"
-              checked={settings.showBestMoveArrow}
-              onChange={(e) =>
-                onUpdateSettings({ showBestMoveArrow: e.target.checked })
-              }
-            />
-          </label>
-
-          <label className="vl-setting-row">
-            <span>Engine lines</span>
-            <select
-              className="vl-setting-select"
-              value={settings.multiPv}
-              onChange={(e) => onUpdateSettings({ multiPv: Number(e.target.value) })}
-            >
-              <option value={1}>1 line</option>
-              <option value={2}>2 lines</option>
-              <option value={3}>3 lines</option>
-            </select>
-          </label>
-
-          <label className="vl-setting-row">
-            <span>Search depth</span>
-            <select
-              className="vl-setting-select"
-              value={settings.engineDepth}
-              onChange={(e) =>
-                onUpdateSettings({ engineDepth: Number(e.target.value) })
-              }
-            >
-              <option value={12}>Depth 12 (fast)</option>
-              <option value={16}>Depth 16 (balanced)</option>
-              <option value={20}>Depth 20 (deep)</option>
-            </select>
-          </label>
         </div>
       )}
     </div>

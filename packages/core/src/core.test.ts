@@ -5,6 +5,7 @@ import {
   fenToPieceMap,
   getChessComAnalysisUrl,
   getCurrentFen,
+  getLegalUciMoves,
   getLichessAnalysisUrl,
   hasBothKings,
   inferCastlingRights,
@@ -12,11 +13,13 @@ import {
   normalizeFen,
   pieceMapToFen,
   playMoveOnTimeline,
+  resolveCheckTurn,
   rotateFen180,
   setFenTurn,
   timelineToPgn,
   uciLineToSan,
   validateAndNormalizeFen,
+  validatePositionForEngine,
 } from './index.js';
 
 describe('@valklens/core FEN utilities', () => {
@@ -85,6 +88,31 @@ describe('@valklens/core PGN & timeline', () => {
       'e5',
       'Nf3',
     ]);
+  });
+
+  it('computes side-accurate legal UCI moves', () => {
+    const whiteMoves = getLegalUciMoves(START_FEN);
+    expect(whiteMoves.has('e2e4')).toBe(true);
+    expect(whiteMoves.has('e7e5')).toBe(false);
+
+    const afterE4 = 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1';
+    const blackMoves = getLegalUciMoves(afterE4);
+    expect(blackMoves.has('e7e5')).toBe(true);
+    expect(blackMoves.has('e2e4')).toBe(false);
+
+    const promoFen = '8/4P3/8/8/8/8/8/4K2k w - - 0 1';
+    const promoMoves = getLegalUciMoves(promoFen);
+    expect(promoMoves.has('e7e8q')).toBe(true);
+    expect(promoMoves.has('e7e8n')).toBe(true);
+  });
+
+  it('auto-resolves turn when opponent king is in check and validates engine legality', () => {
+    const illegalWhiteTurn = '8/3R2k1/4p1p1/4P1b1/1P3r1P/7K/8/8 w - - 0 1';
+    expect(validatePositionForEngine(illegalWhiteTurn)).toContain('Black');
+    const resolved = resolveCheckTurn(illegalWhiteTurn);
+    expect(resolved).toBe('8/3R2k1/4p1p1/4P1b1/1P3r1P/7K/8/8 b - - 0 1');
+    expect(validatePositionForEngine(resolved)).toBeNull();
+    expect(validatePositionForEngine('4k3/8/8/8/8/8/8/P3K3 w - - 0 1')).toContain('pawns');
   });
 });
 

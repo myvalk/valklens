@@ -162,6 +162,18 @@ export function App() {
   const currentTurn: SideColor = currentFen ? getFenTurn(currentFen) : preferredTurn;
   const lastMove = timeline ? getLastMoveSquares(timeline) : undefined;
   const pgnText = useMemo(() => (timeline ? timelineToPgn(timeline) : ''), [timeline]);
+  const displayEngineStatus = useMemo<EngineStatus>(
+    () =>
+      currentFen && engineStatus.fen === currentFen
+        ? engineStatus
+        : {
+            ...engineStatus,
+            depth: 0,
+            lines: [],
+            bestMove: undefined,
+          },
+    [currentFen, engineStatus]
+  );
 
   // Run or stop Stockfish when FEN/toggle/settings change
   useEffect(() => {
@@ -170,13 +182,23 @@ export function App() {
     sf.configure({
       multiPv: settings.multiPv,
       depth: settings.engineDepth,
+      infinite: settings.infiniteAnalysis,
+      hashMb: settings.hashMb,
     });
     if (engineEnabled && currentFen && !editMode) {
       sf.analyze(currentFen);
     } else {
       sf.stop();
     }
-  }, [engineEnabled, currentFen, editMode, settings.multiPv, settings.engineDepth]);
+  }, [
+    engineEnabled,
+    currentFen,
+    editMode,
+    settings.multiPv,
+    settings.engineDepth,
+    settings.infiniteAnalysis,
+    settings.hashMb,
+  ]);
 
   const applyScanResult = useCallback(
     (result: ValkLensScanResult, sourceDataUrl?: string) => {
@@ -677,7 +699,7 @@ export function App() {
             <div className="vl-card">
               <div className="vl-board-row">
                 <EvalBar
-                  topLine={engineStatus.lines[0]}
+                  topLine={displayEngineStatus.lines[0]}
                   orientation={orientation}
                   active={engineEnabled && !editMode}
                 />
@@ -687,7 +709,7 @@ export function App() {
                   lastMove={lastMove}
                   editMode={editMode}
                   showArrows={settings.showBestMoveArrow && engineEnabled}
-                  engineLines={engineStatus.lines}
+                  engineLines={displayEngineStatus.lines}
                   onPlayMove={handlePlayMove}
                   onEditFen={handleEditFen}
                 />
@@ -768,11 +790,13 @@ export function App() {
             <EnginePanel
               fen={currentFen}
               enabled={engineEnabled}
-              status={engineStatus}
+              status={displayEngineStatus}
+              settings={settings}
               onToggle={(next) => {
                 if (next && editMode) setEditMode(false);
                 setEngineEnabled(next);
               }}
+              onUpdateSettings={handleUpdateSettings}
               onPlayUciMove={handlePlayUciMove}
             />
 
