@@ -50,8 +50,8 @@ const VALK_DRAW_BRUSHES: Partial<DrawBrushes> = (() => {
     brushes[key] = {
       key,
       color: VALK_ARROW_COLOR,
-      opacity: Number((0.24 + t * 0.72).toFixed(2)),
-      lineWidth: Number((5 + t * 6.5).toFixed(1)),
+      opacity: Number((0.28 + t * 0.58).toFixed(2)),
+      lineWidth: Number((7.5 + t * 8.0).toFixed(1)),
     };
   }
   return brushes;
