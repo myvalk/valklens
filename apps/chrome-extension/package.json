@@ -7,6 +7,7 @@
     "prepare:assets": "node scripts/copy-assets.mjs",
     "dev": "npm run prepare:assets && vite build --watch",
     "build": "npm run prepare:assets && vite build && vite build --config vite.content.config.ts && vite build --config vite.background.config.ts && node scripts/finalize-dist.mjs",
+    "package:zip": "npm run build && rm -f valklens-chrome-extension.zip && cd dist && zip -r -X ../valklens-chrome-extension.zip .",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {

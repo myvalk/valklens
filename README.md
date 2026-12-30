@@ -26,7 +26,11 @@ npm run build
 ```
 
 ## Load in Chrome
-1. Run `npm run build`.
+1. Run `npm run build` (or `npm run package:zip -w @valklens/chrome-extension` for a Chrome Web Store zip).
 2. Open `chrome://extensions` in Chrome and enable **Developer mode**.
 3. Click **Load unpacked** and select `apps/chrome-extension/dist`.
 4. Click the **ValkLens** toolbar icon to open the Chrome Side Panel on any tab.
+
+## License & Privacy
+- **License:** GNU General Public License v3.0 ([LICENSE](LICENSE)). Third-party notices and font licenses are listed in [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt).
+- **Privacy:** 100% local on-device processing — see [PRIVACY.md](PRIVACY.md).
