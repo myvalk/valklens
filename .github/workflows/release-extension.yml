@@ -7,7 +7,18 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (leave blank to use v<manifest version>, e.g. v0.2.0)'
+        description: 'Release tag (leave blank to use v<package version>, e.g. v0.5.0)'
+        required: false
+        type: string
+      prerelease:
+        description: 'Mark as pre-release'
+        required: false
+        default: false
+        type: boolean
+  workflow_call:
+    inputs:
+      tag:
+        description: 'Release tag (leave blank to use v<package version>)'
         required: false
         type: string
       prerelease:
@@ -25,6 +36,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -44,16 +57,29 @@ jobs:
       - name: Resolve release version & tag
         id: meta
         run: |
-          MANIFEST_VERSION=$(node -p "require('./apps/chrome-extension/manifest.json').version")
+          PKG_VERSION=$(node -p "require('./package.json').version")
           if [ "${{ github.event_name }}" = "push" ]; then
             TAG="${GITHUB_REF_NAME}"
           elif [ -n "${{ inputs.tag }}" ]; then
             TAG="${{ inputs.tag }}"
           else
-            TAG="v${MANIFEST_VERSION}"
+            TAG="v${PKG_VERSION}"
           fi
-          echo "version=${MANIFEST_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "version=${PKG_VERSION}" >> "$GITHUB_OUTPUT"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Create and push git tag if missing
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          if [ -z "$(git ls-remote --tags origin "refs/tags/${TAG}")" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git tag -a "${TAG}" -m "Release ${TAG}"
+            git push origin "refs/tags/${TAG}"
+            echo "Created and pushed tag ${TAG}"
+          else
+            echo "Tag ${TAG} already exists on origin."
+          fi
 
       - name: Build and package Chrome extension zip
         run: |

@@ -22,8 +22,63 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Verify package versions are in sync
+        run: |
+          node -e "
+            const fs = require('fs');
+            const root = JSON.parse(fs.readFileSync('package.json', 'utf8')).version;
+            const core = JSON.parse(fs.readFileSync('packages/core/package.json', 'utf8')).version;
+            const ext = JSON.parse(fs.readFileSync('apps/chrome-extension/package.json', 'utf8')).version;
+            const manifest = JSON.parse(fs.readFileSync('apps/chrome-extension/manifest.json', 'utf8')).version;
+            if (new Set([root, core, ext, manifest]).size !== 1) {
+              console.error('Version mismatch:', { root, core, ext, manifest });
+              process.exit(1);
+            }
+            console.log('Versions aligned at', root);
+          "
+
       - name: Build, typecheck, and test
         run: |
           npm run build
           npm run typecheck
           npm test
+
+  check-release:
+    needs: verify
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      should_release: ${{ steps.check.outputs.should_release }}
+      tag: ${{ steps.check.outputs.tag }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check whether release tag already exists
+        id: check
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          TAG="v${VERSION}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+          if [ -n "$(git ls-remote --tags origin "refs/tags/${TAG}")" ]; then
+            echo "Tag ${TAG} already exists on origin — skipping automatic release."
+            echo "should_release=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "Tag ${TAG} does not exist yet — will tag and publish release."
+            echo "should_release=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  release:
+    needs: [verify, check-release]
+    if: >-
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/main' &&
+      needs.check-release.outputs.should_release == 'true'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/release-extension.yml
+    with:
+      tag: ${{ needs.check-release.outputs.tag }}
