@@ -154,4 +154,69 @@ final class ValkLensCoreTests: XCTestCase {
         let badPawn = try XCTUnwrap(ChessPosition.parse(fen: "4k3/8/8/8/8/8/8/P3K3 w - - 0 1"))
         XCTAssertNotNil(badPawn.engineValidationError)
     }
+
+    func testLastMoveTurnDetectorOnHighlightedSquares() {
+        let size = 256
+        let sq = size / 8
+        func makeBoard(highlights: [(Int, Int, UInt8, UInt8, UInt8)]) -> [UInt8] {
+            var rgba = [UInt8](repeating: 255, count: size * size * 4)
+            for y in 0..<size {
+                let r = y / sq
+                for x in 0..<size {
+                    let c = x / sq
+                    let off = (y * size + x) * 4
+                    if let hl = highlights.first(where: { $0.0 == r && $0.1 == c }) {
+                        rgba[off] = hl.2; rgba[off + 1] = hl.3; rgba[off + 2] = hl.4
+                    } else if (r + c) % 2 == 0 {
+                        rgba[off] = 240; rgba[off + 1] = 217; rgba[off + 2] = 181
+                    } else {
+                        rgba[off] = 181; rgba[off + 1] = 136; rgba[off + 2] = 99
+                    }
+                }
+            }
+            return rgba
+        }
+
+        let corners = BoardCorners(x0: 0, y0: 0, x1: size, y1: size)
+        // Black Rook g1 -> h1 => White to move
+        let blackMoved = makeBoard(highlights: [(7, 6, 170, 162, 58), (7, 7, 205, 210, 106)])
+        XCTAssertEqual(
+            LastMoveTurnDetector.inferTurn(
+                rgba: blackMoved,
+                width: size,
+                height: size,
+                corners: corners,
+                placement: "8/8/5k2/6RK/5P1P/8/8/7r",
+                orientation: .white
+            ),
+            .white
+        )
+
+        // White Rook e7 -> e8 => Black to move
+        let whiteMoved = makeBoard(highlights: [(1, 4, 186, 202, 68), (0, 4, 246, 246, 105)])
+        XCTAssertEqual(
+            LastMoveTurnDetector.inferTurn(
+                rgba: whiteMoved,
+                width: size,
+                height: size,
+                corners: corners,
+                placement: "4R3/8/5k2/7K/5P1P/8/8/6r1",
+                orientation: .white
+            ),
+            .black
+        )
+
+        // Unhighlighted board => nil
+        let plain = makeBoard(highlights: [])
+        XCTAssertNil(
+            LastMoveTurnDetector.inferTurn(
+                rgba: plain,
+                width: size,
+                height: size,
+                corners: corners,
+                placement: "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR",
+                orientation: .white
+            )
+        )
+    }
 }

@@ -12,6 +12,7 @@ import {
   type GrayImage,
 } from '@scoriiu/fenshot';
 import {
+  inferTurnFromLastMove,
   normalizeFen,
   resolveCheckTurn,
   type Orientation,
@@ -153,7 +154,14 @@ export function warmUpRecognizer(): void {
   void getSession().catch(() => undefined);
 }
 
-function sourceToGray(img: ImageBitmap | HTMLImageElement, padPx = 0): GrayImage {
+interface ImageBuffers {
+  gray: GrayImage;
+  rgba: Uint8ClampedArray;
+  width: number;
+  height: number;
+}
+
+function sourceToBuffers(img: ImageBitmap | HTMLImageElement, padPx = 0): ImageBuffers {
   const rawW = 'naturalWidth' in img ? img.naturalWidth : img.width;
   const rawH = 'naturalHeight' in img ? img.naturalHeight : img.height;
   const scale = Math.min(1, MAX_DETECT_DIM / Math.max(rawW, rawH));
@@ -174,7 +182,12 @@ function sourceToGray(img: ImageBitmap | HTMLImageElement, padPx = 0): GrayImage
   }
   ctx.drawImage(img, padPx, padPx, dw, dh);
   const imageData = ctx.getImageData(0, 0, cw, ch);
-  return rgbaToGray(imageData.data, cw, ch);
+  return {
+    gray: rgbaToGray(imageData.data, cw, ch),
+    rgba: imageData.data,
+    width: cw,
+    height: ch,
+  };
 }
 
 function isPlausible(placement: string): boolean {
@@ -253,7 +266,8 @@ export async function recognizeAllChessboards(
     const rawH = 'naturalHeight' in img ? img.naturalHeight : img.height;
     const detectScale = Math.min(1, MAX_DETECT_DIM / Math.max(rawW, rawH));
 
-    const originalGray = sourceToGray(img, padPx);
+    const originalBuffers = sourceToBuffers(img, padPx);
+    const originalGray = originalBuffers.gray;
     const workingGray: GrayImage = {
       width: originalGray.width,
       height: originalGray.height,
@@ -263,24 +277,29 @@ export async function recognizeAllChessboards(
     const results: ValkLensScanResult[] = [];
     const acceptedCorners: CornerBox[] = [];
 
-    const classifyAndAdd = async (box: CornerBox): Promise<boolean> => {
-      const snapped = snapCorners(originalGray, box);
-      const readA = await classifyBox(originalGray, box);
+    const classifyAndAdd = async (
+      box: CornerBox,
+      buffers: ImageBuffers = originalBuffers
+    ): Promise<boolean> => {
+      const srcGray = buffers.gray;
+      const snapped = snapCorners(srcGray, box);
+      const readA = await classifyBox(srcGray, box);
       const sameSnap =
         snapped.x0 === box.x0 &&
         snapped.y0 === box.y0 &&
         snapped.x1 === box.x1 &&
         snapped.y1 === box.y1;
-      const readB = sameSnap ? null : await classifyBox(originalGray, snapped);
+      const readB = sameSnap ? null : await classifyBox(srcGray, snapped);
       const useSnap = Boolean(readB && readB.meanConfidence > readA.meanConfidence);
       const bestBox = useSnap ? snapped : box;
       const bestRead = useSnap && readB ? readB : readA;
 
       const plausible = isPlausible(bestRead.placement);
       const reliable = bestRead.minConfidence >= CONFIDENCE_FLOOR;
+      const effectivePad = buffers === originalBuffers ? padPx : 0;
       const bbox = {
-        x: Math.max(0, bestBox.x0 - padPx),
-        y: Math.max(0, bestBox.y0 - padPx),
+        x: Math.max(0, bestBox.x0 - effectivePad),
+        y: Math.max(0, bestBox.y0 - effectivePad),
         width: bestBox.x1 - bestBox.x0,
         height: bestBox.y1 - bestBox.y0,
       };
@@ -309,12 +328,20 @@ export async function recognizeAllChessboards(
         orientation = resolved.orientation;
       }
 
-      const fen = resolveCheckTurn(normalizeFen(finalPlacement, defaultTurn));
+      const detectedTurn = inferTurnFromLastMove(
+        buffers,
+        bestBox,
+        finalPlacement,
+        orientation
+      );
+      const fen = resolveCheckTurn(normalizeFen(finalPlacement, detectedTurn ?? defaultTurn));
       const elapsedMs = Math.round(performance.now() - t0);
-      const thumbnailDataUrl = createBoardThumbnail(img, bestBox, padPx, detectScale);
+      const thumbnailDataUrl = createBoardThumbnail(img, bestBox, effectivePad, detectScale);
 
       acceptedCorners.push(bestBox);
-      maskGrayRegion(workingGray, bestBox, 6);
+      if (buffers === originalBuffers) {
+        maskGrayRegion(workingGray, bestBox, 6);
+      }
 
       results.push({
         placement: finalPlacement,
@@ -361,22 +388,20 @@ export async function recognizeAllChessboards(
     };
 
     if (preCropped) {
-      let scan = await recognizeGray(workingGray, (corners) =>
+      const scan = await recognizeGray(workingGray, (corners) =>
         classifyBox(originalGray, corners)
       );
-      if (!scan) {
-        const rawGray = sourceToGray(img, 0);
-        const fullCorners = { x0: 0, y0: 0, x1: rawGray.width, y1: rawGray.height };
-        const direct = await classifyBox(rawGray, fullCorners);
-        scan = {
-          ...direct,
-          corners: fullCorners,
-          reliable: direct.minConfidence >= CONFIDENCE_FLOOR,
-          plausible: isPlausible(direct.placement),
-        };
-      }
       if (scan) {
         await classifyAndAdd(scan.corners);
+      } else {
+        const rawBuffers = sourceToBuffers(img, 0);
+        const fullCorners = {
+          x0: 0,
+          y0: 0,
+          x1: rawBuffers.width,
+          y1: rawBuffers.height,
+        };
+        await classifyAndAdd(fullCorners, rawBuffers);
       }
     } else {
       // Phase 1: Iterative full-frame multi-candidate passes
