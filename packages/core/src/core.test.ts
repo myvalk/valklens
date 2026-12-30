@@ -5,6 +5,7 @@ import {
   fenToPieceMap,
   getChessComAnalysisUrl,
   getCurrentFen,
+  getLegalUciMoves,
   getLichessAnalysisUrl,
   hasBothKings,
   inferCastlingRights,
@@ -85,6 +86,22 @@ describe('@valklens/core PGN & timeline', () => {
       'e5',
       'Nf3',
     ]);
+  });
+
+  it('computes side-accurate legal UCI moves', () => {
+    const whiteMoves = getLegalUciMoves(START_FEN);
+    expect(whiteMoves.has('e2e4')).toBe(true);
+    expect(whiteMoves.has('e7e5')).toBe(false);
+
+    const afterE4 = 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1';
+    const blackMoves = getLegalUciMoves(afterE4);
+    expect(blackMoves.has('e7e5')).toBe(true);
+    expect(blackMoves.has('e2e4')).toBe(false);
+
+    const promoFen = '8/4P3/8/8/8/8/8/4K2k w - - 0 1';
+    const promoMoves = getLegalUciMoves(promoFen);
+    expect(promoMoves.has('e7e8q')).toBe(true);
+    expect(promoMoves.has('e7e8n')).toBe(true);
   });
 });
 

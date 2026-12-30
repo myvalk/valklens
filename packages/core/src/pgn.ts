@@ -86,6 +86,21 @@ export function getLegalDests(fen: string): Map<string, string[]> {
   return dests;
 }
 
+export function getLegalUciMoves(fen: string): Set<string> {
+  const legal = new Set<string>();
+  if (!hasBothKings(fen)) return legal;
+  try {
+    const chess = new Chess(fen);
+    const moves = chess.moves({ verbose: true });
+    for (const m of moves) {
+      legal.add(`${m.from}${m.to}${m.promotion ?? ''}`);
+    }
+  } catch {
+    // Non-playable / editor position
+  }
+  return legal;
+}
+
 export function timelineToPgn(timeline: GameTimeline): string {
   const headers: string[] = [];
   if (timeline.initialFen !== START_FEN) {

@@ -68,6 +68,7 @@ export function EnginePanel({
             type="button"
             role="switch"
             aria-checked={enabled}
+            aria-label="Toggle Stockfish engine"
             className="vl-switch-wrap"
             onClick={() => onToggle(!enabled)}
           >
