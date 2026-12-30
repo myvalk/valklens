@@ -128,16 +128,16 @@ public struct ChessboardView: View {
             (isLight ? palette.boardLight : palette.boardDark)
 
             if isLast {
-                Color(hex: 0xE5B98A, opacity: 0.45)
+                Color(red: 155/255, green: 199/255, blue: 0/255, opacity: 0.41)
             }
             if isSel {
-                Color(hex: 0x855425, opacity: 0.42)
+                Color(red: 20/255, green: 85/255, blue: 30/255, opacity: 0.50)
             }
 
             if col == 0 {
                 Text("\(sq.rank + 1)")
                     .font(ValkFont.mono(9))
-                    .foregroundStyle(isLight ? palette.boardDark : palette.boardLight)
+                    .foregroundStyle(isLight ? Color(hex: 0x484848, opacity: 0.78) : Color(hex: 0xF0D9B5, opacity: 0.92))
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     .padding(.top, 2)
                     .padding(.leading, 3)
@@ -146,7 +146,7 @@ public struct ChessboardView: View {
             if row == 7 {
                 Text(String(sq.algebraic.prefix(1)))
                     .font(ValkFont.mono(9))
-                    .foregroundStyle(isLight ? palette.boardDark : palette.boardLight)
+                    .foregroundStyle(isLight ? Color(hex: 0x484848, opacity: 0.78) : Color(hex: 0xF0D9B5, opacity: 0.92))
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
                     .padding(.bottom, 2)
                     .padding(.trailing, 3)
@@ -155,18 +155,18 @@ public struct ChessboardView: View {
             if isDest {
                 if piece != nil {
                     Circle()
-                        .stroke(Color(hex: 0x1C1B19, opacity: 0.34), lineWidth: max(2.5, size * 0.085))
-                        .padding(size * 0.06)
+                        .stroke(Color(red: 20/255, green: 85/255, blue: 0/255, opacity: 0.35), lineWidth: max(2.5, size * 0.085))
+                        .padding(size * 0.04)
                 } else {
                     Circle()
-                        .fill(Color(hex: 0x1C1B19, opacity: 0.28))
+                        .fill(Color(red: 20/255, green: 85/255, blue: 30/255, opacity: 0.45))
                         .frame(width: size * 0.28, height: size * 0.28)
                 }
             }
 
             if let piece {
                 ChessPieceView(piece: piece)
-                    .padding(size * 0.06)
+                    .padding(size * 0.02)
                     .opacity(isGhosted ? 0.28 : 1.0)
             }
         }
@@ -176,8 +176,8 @@ public struct ChessboardView: View {
     private func arrowsCanvas(boardSize: CGFloat, sqSize: CGFloat) -> some View {
         Canvas { context, _ in
             let colors: [Color] = [
-                Color(red: 38/255, green: 102/255, blue: 166/255, opacity: 0.85),
-                Color(red: 47/255, green: 107/255, blue: 72/255, opacity: 0.72)
+                Color(red: 0/255, green: 48/255, blue: 136/255, opacity: 0.56),
+                Color(red: 21/255, green: 120/255, blue: 27/255, opacity: 0.52)
             ]
             for (idx, line) in engineLines.prefix(2).enumerated() {
                 guard let first = line.pv.first,

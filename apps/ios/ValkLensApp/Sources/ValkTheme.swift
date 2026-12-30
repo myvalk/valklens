@@ -79,8 +79,8 @@ public struct ValkPalette {
         error: Color(hex: 0xBA1A1A),
         errorContainer: Color(hex: 0xFFDAD6),
         onErrorContainer: Color(hex: 0x93000A),
-        boardLight: Color(hex: 0xEFE6D5),
-        boardDark: Color(hex: 0xA97D56),
+        boardLight: Color(hex: 0xF0D9B5),
+        boardDark: Color(hex: 0xC0AE91),
         evalWhite: Color(hex: 0xF7F6F3),
         evalBlack: Color(hex: 0x262522)
     )
@@ -108,8 +108,8 @@ public struct ValkPalette {
         error: Color(hex: 0xFFB4AB),
         errorContainer: Color(hex: 0x631217),
         onErrorContainer: Color(hex: 0xFFDAD6),
-        boardLight: Color(hex: 0xDFD4C1),
-        boardDark: Color(hex: 0x946C49),
+        boardLight: Color(hex: 0xF0D9B5),
+        boardDark: Color(hex: 0xC0AE91),
         evalWhite: Color(hex: 0xEAE8E3),
         evalBlack: Color(hex: 0x141311)
     )
