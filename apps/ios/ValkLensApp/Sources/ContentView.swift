@@ -1,0 +1,810 @@
+import PhotosUI
+import SwiftUI
+import UIKit
+import ValkLensCore
+
+public struct ContentView: View {
+    @Environment(\.colorScheme) private var systemScheme
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.openURL) private var openURL
+
+    @State private var vm = ValkLensViewModel()
+    @State private var photoItem: PhotosPickerItem?
+    @State private var showPhotoPicker = false
+    @State private var showCamera = false
+    @State private var showSettings = false
+
+    private var effectiveScheme: ColorScheme {
+        vm.themePreference.colorScheme ?? systemScheme
+    }
+
+    private var palette: ValkPalette {
+        ValkPalette.forScheme(effectiveScheme)
+    }
+
+    public init() {}
+
+    public var body: some View {
+        ZStack {
+            palette.bg.ignoresSafeArea()
+
+            VStack(spacing: 0) {
+                commandHeader
+                subToolbar
+
+                ScrollView {
+                    VStack(spacing: 12) {
+                        if let banner = vm.banner {
+                            bannerView(banner)
+                        }
+
+                        if let timeline = vm.timeline, let pos = vm.currentPosition, let fen = vm.currentFEN {
+                            if horizontalSizeClass == .regular {
+                                HStack(alignment: .top, spacing: 14) {
+                                    boardCard(timeline: timeline, position: pos)
+                                        .frame(maxWidth: 460)
+                                    VStack(spacing: 12) {
+                                        engineCard(fen: fen)
+                                        fenPgnCard
+                                    }
+                                    .frame(maxWidth: .infinity)
+                                }
+                            } else {
+                                boardCard(timeline: timeline, position: pos)
+                                engineCard(fen: fen)
+                                fenPgnCard
+                            }
+                        } else {
+                            emptyWelcomeView
+                                .frame(maxWidth: 520)
+                        }
+                    }
+                    .padding(14)
+                }
+
+                if let fen = vm.currentFEN {
+                    exportFooter(fen: fen)
+                }
+            }
+
+            if vm.isScanning {
+                scanningOverlay
+            }
+        }
+        .preferredColorScheme(vm.themePreference.colorScheme)
+        .photosPicker(isPresented: $showPhotoPicker, selection: $photoItem, matching: .images)
+        .onChange(of: photoItem) { _, newValue in
+            guard let newValue else { return }
+            photoItem = nil
+            vm.handlePhotoSelection(newValue)
+        }
+        .fullScreenCover(isPresented: $showCamera) {
+            CameraPickerView { captured in
+                Task {
+                    await vm.scanImage(captured, preCropped: false, offerCropOnMiss: true)
+                }
+            }
+            .ignoresSafeArea()
+        }
+        .sheet(isPresented: Binding(
+            get: { vm.cropSheetImage != nil },
+            set: { if !$0 { vm.cropSheetImage = nil } }
+        )) {
+            if let img = vm.cropSheetImage {
+                ImageCropSheet(
+                    image: img,
+                    subtitle: vm.cropSheetSubtitle,
+                    palette: palette,
+                    onScanFull: {
+                        vm.cropSheetImage = nil
+                        Task { await vm.scanImage(img, preCropped: false, offerCropOnMiss: false) }
+                    },
+                    onScanCropped: { cropped in
+                        vm.cropSheetImage = nil
+                        Task { await vm.scanImage(cropped, preCropped: true, offerCropOnMiss: false) }
+                    },
+                    onCancel: { vm.cropSheetImage = nil }
+                )
+            }
+        }
+        .sheet(isPresented: $showSettings) {
+            settingsSheet
+                .presentationDetents([.medium])
+        }
+    }
+
+    // MARK: - Command Header
+
+    private var commandHeader: some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 9) {
+                Image("ValkLogoMark")
+                    .resizable()
+                    .frame(width: 28, height: 28)
+                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6)
+                            .stroke(palette.outlineVariant, lineWidth: 0.75)
+                    )
+
+                Text("ValkLens")
+                    .font(ValkFont.display(20))
+                    .foregroundStyle(palette.onSurface)
+            }
+
+            Spacer()
+
+            Button {
+                vm.themePreference = (effectiveScheme == .dark) ? .light : .dark
+            } label: {
+                Image(systemName: effectiveScheme == .dark ? "sun.max" : "moon")
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(palette.onSurfaceVariant)
+                    .frame(width: 34, height: 34)
+                    .background(palette.surfaceLow)
+                    .clipShape(RoundedRectangle(cornerRadius: 6))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Toggle color theme")
+
+            Menu {
+                Button {
+                    showPhotoPicker = true
+                } label: {
+                    Label("Photos & screenshots", systemImage: "photo.on.rectangle")
+                }
+
+                Button {
+                    vm.pasteFromClipboard()
+                } label: {
+                    Label("Paste image or FEN", systemImage: "doc.on.clipboard")
+                }
+
+                if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                    Button {
+                        showCamera = true
+                    } label: {
+                        Label("Scan with camera", systemImage: "camera")
+                    }
+                }
+
+                Divider()
+
+                Button {
+                    vm.openBoardEditor()
+                } label: {
+                    Label("Open board editor", systemImage: "square.grid.3x3")
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "viewfinder")
+                        .font(.system(size: 13, weight: .semibold))
+                    Text(vm.isScanning ? "Scanning…" : "Scan")
+                        .font(ValkFont.sans(13, weight: .semibold))
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 10, weight: .semibold))
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(palette.primary)
+                .foregroundStyle(palette.onPrimary)
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+            }
+            .disabled(vm.isScanning)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(palette.surfaceLowest)
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(palette.outlineVariant).frame(height: 1)
+        }
+    }
+
+    // MARK: - Sub-Toolbar
+
+    private var subToolbar: some View {
+        HStack(spacing: 6) {
+            // Side-to-move pill switcher
+            HStack(spacing: 2) {
+                turnPillButton(side: .white, symbol: "♔", title: "White")
+                turnPillButton(side: .black, symbol: "♚", title: "Black")
+            }
+            .padding(2)
+            .background(palette.surfaceContainer)
+            .clipShape(Capsule())
+            .overlay(Capsule().stroke(palette.outlineVariant, lineWidth: 1))
+
+            Spacer()
+
+            if vm.timeline != nil {
+                toolbarIcon("photo.badge.plus", label: "Upload image") {
+                    showPhotoPicker = true
+                }
+                if vm.lastSourceImage != nil {
+                    toolbarIcon("crop", label: "Crop image") {
+                        vm.cropSheetSubtitle = "Adjust crop around the chessboard."
+                        vm.cropSheetImage = vm.lastSourceImage
+                    }
+                }
+                toolbarIcon("arrow.counterclockwise", label: "Reset position") {
+                    vm.resetToScanned()
+                }
+                toolbarIcon("arrow.up.arrow.down", label: "Flip board") {
+                    vm.orientation = vm.orientation.opposite
+                }
+                toolbarIcon(
+                    vm.copiedFEN ? "checkmark" : "doc.on.doc",
+                    label: "Copy FEN",
+                    tint: vm.copiedFEN ? palette.success : nil
+                ) {
+                    vm.copyFENToClipboard()
+                }
+                toolbarIcon("pencil", label: "Edit board", active: vm.editMode) {
+                    vm.editMode.toggle()
+                    vm.syncEngine()
+                }
+            }
+
+            toolbarIcon("gearshape", label: "Preferences") {
+                showSettings = true
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .background(palette.surfaceLow)
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(palette.outlineVariant).frame(height: 1)
+        }
+    }
+
+    private func turnPillButton(side: SideColor, symbol: String, title: String) -> some View {
+        let active = vm.currentTurn == side
+        return Button {
+            vm.setTurn(side)
+        } label: {
+            HStack(spacing: 4) {
+                Text(symbol).font(.system(size: 12))
+                Text(title).font(ValkFont.sans(11.5, weight: .semibold))
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 4)
+            .background(active ? palette.surfaceLowest : .clear)
+            .foregroundStyle(active ? palette.onSurface : palette.onSurfaceVariant)
+            .clipShape(Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func toolbarIcon(
+        _ systemName: String,
+        label: String,
+        active: Bool = false,
+        tint: Color? = nil,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(active ? palette.onPrimary : (tint ?? palette.onSurfaceVariant))
+                .frame(width: 30, height: 30)
+                .background(active ? palette.primary : .clear)
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+
+    // MARK: - Welcome / Capture Empty State
+
+    private var emptyWelcomeView: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Scan a chessboard")
+                    .font(ValkFont.display(26))
+                    .foregroundStyle(palette.onSurface)
+                Text("Import a screenshot from Photos, paste from clipboard, or snap a diagram to convert into FEN and analyze offline with Stockfish.")
+                    .font(ValkFont.sans(13.5))
+                    .foregroundStyle(palette.onSurfaceVariant)
+            }
+
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                captureTile(
+                    icon: "photo.on.rectangle",
+                    title: "Photos & screenshots",
+                    subtitle: "Pick from library",
+                    featured: true
+                ) {
+                    showPhotoPicker = true
+                }
+
+                captureTile(
+                    icon: "doc.on.clipboard",
+                    title: "Paste clipboard",
+                    subtitle: "Screenshot or FEN",
+                    featured: false
+                ) {
+                    vm.pasteFromClipboard()
+                }
+
+                if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                    captureTile(
+                        icon: "camera",
+                        title: "Camera scanner",
+                        subtitle: "Book diagrams & screens",
+                        featured: false
+                    ) {
+                        showCamera = true
+                    }
+                }
+
+                captureTile(
+                    icon: "square.grid.3x3",
+                    title: "Board editor",
+                    subtitle: "Set up any position",
+                    featured: false
+                ) {
+                    vm.openBoardEditor()
+                }
+            }
+        }
+        .padding(.top, 8)
+    }
+
+    private func captureTile(
+        icon: String,
+        title: String,
+        subtitle: String,
+        featured: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 8) {
+                Image(systemName: icon)
+                    .font(.system(size: 18, weight: .semibold))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(ValkFont.sans(13.5, weight: .semibold))
+                    Text(subtitle)
+                        .font(ValkFont.sans(11.5))
+                        .opacity(0.75)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(14)
+            .background(featured ? palette.primary : palette.surfaceLowest)
+            .foregroundStyle(featured ? palette.onPrimary : palette.onSurface)
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .overlay(
+                RoundedRectangle(cornerRadius: 8)
+                    .stroke(featured ? palette.primary : palette.outlineVariant, lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: - Banner
+
+    private func bannerView(_ b: ScanBanner) -> some View {
+        let bg: Color
+        let fg: Color
+        switch b.kind {
+        case .info:
+            bg = palette.surfaceLowest
+            fg = palette.onSurfaceVariant
+        case .warn:
+            bg = palette.tertiaryContainer
+            fg = palette.onTertiaryContainer
+        case .error:
+            bg = palette.errorContainer
+            fg = palette.onErrorContainer
+        }
+
+        return HStack(spacing: 8) {
+            HStack(spacing: 5) {
+                Text(b.text)
+                    .font(ValkFont.sans(12, weight: .medium))
+                if let detail = b.monoDetail {
+                    Text("(\(detail))")
+                        .font(ValkFont.mono(11.5))
+                }
+            }
+            .foregroundStyle(fg)
+
+            Spacer(minLength: 4)
+
+            if b.showCropAction, let img = vm.lastSourceImage {
+                chipButton("Crop", color: fg) {
+                    vm.cropSheetSubtitle = "Tighten crop around the chessboard."
+                    vm.cropSheetImage = img
+                }
+            }
+            if b.showEditAction {
+                chipButton("Edit", color: fg) {
+                    vm.editMode = true
+                    vm.syncEngine()
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(bg)
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8)
+                .stroke(palette.outlineVariant, lineWidth: 1)
+        )
+    }
+
+    private func chipButton(_ title: String, color: Color, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(ValkFont.sans(11, weight: .semibold))
+                .foregroundStyle(color)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4)
+                .overlay(Capsule().stroke(color, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: - Board Card
+
+    private func boardCard(timeline: GameTimeline, position: ChessPosition) -> some View {
+        VStack(spacing: 0) {
+            HStack(alignment: .top, spacing: 8) {
+                EvalBarView(
+                    topLine: vm.stockfish.lines.first,
+                    orientation: vm.orientation,
+                    active: vm.engineEnabled && !vm.editMode,
+                    palette: palette
+                )
+
+                ChessboardView(
+                    position: position,
+                    orientation: vm.orientation,
+                    lastMove: timeline.lastMove,
+                    editMode: vm.editMode,
+                    showArrows: vm.showBestMoveArrows && vm.engineEnabled,
+                    engineLines: vm.stockfish.lines,
+                    palette: palette,
+                    onPlayMove: { from, to in vm.playMove(from: from, to: to) },
+                    onEditPosition: { edited in vm.applyEditedPosition(edited) }
+                )
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(10)
+
+            // Move navigation strip
+            HStack(spacing: 4) {
+                navBtn("backward.end", disabled: timeline.currentIndex == 0) { vm.navigate(to: 0) }
+                navBtn("chevron.left", disabled: timeline.currentIndex == 0) { vm.navigate(to: timeline.currentIndex - 1) }
+                navBtn("chevron.right", disabled: timeline.currentIndex >= timeline.moves.count) { vm.navigate(to: timeline.currentIndex + 1) }
+                navBtn("forward.end", disabled: timeline.currentIndex >= timeline.moves.count) { vm.navigate(to: timeline.moves.count) }
+
+                Text(
+                    timeline.moves.isEmpty
+                        ? (vm.editMode ? "Editor" : "Analysis")
+                        : "\(timeline.currentIndex)/\(timeline.moves.count)"
+                )
+                .font(ValkFont.mono(11))
+                .foregroundStyle(palette.onSurfaceVariant)
+                .padding(.leading, 6)
+
+                Spacer()
+
+                navBtn("arrow.counterclockwise", disabled: timeline.moves.isEmpty) {
+                    vm.resetToScanned()
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(palette.surfaceLow)
+            .overlay(alignment: .top) {
+                Rectangle().fill(palette.outlineVariant).frame(height: 1)
+            }
+        }
+        .background(palette.surfaceLowest)
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8)
+                .stroke(palette.outlineVariant, lineWidth: 1)
+        )
+    }
+
+    private func navBtn(_ icon: String, disabled: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(palette.onSurfaceVariant)
+                .opacity(disabled ? 0.35 : 1.0)
+                .frame(width: 30, height: 28)
+        }
+        .disabled(disabled)
+        .buttonStyle(.plain)
+    }
+
+    // MARK: - Stockfish Card
+
+    private func engineCard(fen: String) -> some View {
+        let top = vm.stockfish.lines.first
+        let whiteAdv = (top?.scoreValue ?? 0) >= 0
+
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                HStack(spacing: 7) {
+                    Text("Stockfish")
+                        .font(ValkFont.sans(13.5, weight: .semibold))
+                        .foregroundStyle(palette.onSurface)
+
+                    if vm.engineEnabled {
+                        Text(top?.formattedScore ?? "—")
+                            .font(ValkFont.mono(11.5))
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(whiteAdv ? Color.white : Color(hex: 0x262522))
+                            .foregroundStyle(whiteAdv ? Color(hex: 0x1C1B19) : Color(hex: 0xF5F4F0))
+                            .clipShape(Capsule())
+                            .overlay(Capsule().stroke(palette.outlineVariant, lineWidth: 1))
+
+                        Text(
+                            vm.stockfish.isRunning
+                                ? "d\(vm.stockfish.depth)…"
+                                : (vm.stockfish.depth > 0 ? "d\(vm.stockfish.depth)" : "ready")
+                        )
+                        .font(ValkFont.mono(11))
+                        .foregroundStyle(palette.onSurfaceVariant)
+                    }
+                }
+
+                Spacer()
+
+                Toggle("Toggle engine", isOn: Binding(
+                    get: { vm.engineEnabled },
+                    set: { vm.setEngineEnabled($0) }
+                ))
+                .labelsHidden()
+                .tint(palette.tertiary)
+            }
+
+            if vm.engineEnabled, let err = vm.stockfish.error {
+                Text(err)
+                    .font(ValkFont.sans(12))
+                    .foregroundStyle(palette.error)
+            } else if vm.engineEnabled, !vm.stockfish.lines.isEmpty {
+                VStack(spacing: 5) {
+                    ForEach(vm.stockfish.lines) { line in
+                        let san = GameTimeline.uciLineToSAN(fen: fen, uciMoves: line.pv, maxMoves: 7)
+                        Button {
+                            if let first = line.pv.first {
+                                vm.playUCIMove(first)
+                            }
+                        } label: {
+                            HStack(spacing: 8) {
+                                Text(line.formattedScore)
+                                    .font(ValkFont.mono(11.5))
+                                    .foregroundStyle(palette.tertiary)
+                                    .frame(width: 44, alignment: .leading)
+                                Text(san.joined(separator: " "))
+                                    .font(ValkFont.mono(11.5))
+                                    .foregroundStyle(palette.onSurface)
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 6)
+                            .background(palette.surfaceLow)
+                            .clipShape(RoundedRectangle(cornerRadius: 6))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6)
+                                    .stroke(palette.outlineVariant, lineWidth: 1)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+        .padding(12)
+        .background(palette.surfaceLowest)
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8)
+                .stroke(palette.outlineVariant, lineWidth: 1)
+        )
+    }
+
+    // MARK: - FEN & PGN Card
+
+    private var fenPgnCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("FEN")
+                    .font(ValkFont.sans(11, weight: .semibold))
+                    .foregroundStyle(palette.onSurfaceVariant)
+                HStack(spacing: 6) {
+                    TextField("FEN string", text: $vm.fenDraft)
+                        .font(ValkFont.mono(11.5))
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 8)
+                        .background(palette.surfaceLow)
+                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6)
+                                .stroke(palette.outlineVariant, lineWidth: 1)
+                        )
+                    Button("Set FEN") { vm.applyFENDraft() }
+                        .font(ValkFont.sans(12, weight: .semibold))
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 8)
+                        .background(palette.secondaryContainer)
+                        .foregroundStyle(palette.onSecondaryContainer)
+                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6)
+                                .stroke(palette.outlineVariant, lineWidth: 1)
+                        )
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("PGN")
+                    .font(ValkFont.sans(11, weight: .semibold))
+                    .foregroundStyle(palette.onSurfaceVariant)
+                HStack(alignment: .top, spacing: 6) {
+                    TextEditor(text: $vm.pgnDraft)
+                        .font(ValkFont.mono(11.5))
+                        .scrollContentBackground(.hidden)
+                        .frame(minHeight: 62, maxHeight: 96)
+                        .padding(6)
+                        .background(palette.surfaceLow)
+                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6)
+                                .stroke(palette.outlineVariant, lineWidth: 1)
+                        )
+                    Button("Set PGN") { vm.applyPGNDraft() }
+                        .font(ValkFont.sans(12, weight: .semibold))
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 8)
+                        .background(palette.secondaryContainer)
+                        .foregroundStyle(palette.onSecondaryContainer)
+                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6)
+                                .stroke(palette.outlineVariant, lineWidth: 1)
+                        )
+                }
+            }
+
+            if let ioError = vm.ioError {
+                Text(ioError)
+                    .font(ValkFont.sans(12))
+                    .foregroundStyle(palette.error)
+            }
+        }
+        .padding(12)
+        .background(palette.surfaceLowest)
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8)
+                .stroke(palette.outlineVariant, lineWidth: 1)
+        )
+    }
+
+    // MARK: - Pinned Export Footer
+
+    private func exportFooter(fen: String) -> some View {
+        HStack(spacing: 10) {
+            exportButton("Open in Lichess") {
+                if let url = ExportLinks.lichessAnalysisURL(fen: fen, orientation: vm.orientation) {
+                    openURL(url)
+                }
+            }
+            exportButton("Open in Chess.com") {
+                if let url = ExportLinks.chessComAnalysisURL(fen: fen, orientation: vm.orientation) {
+                    openURL(url)
+                }
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(palette.surfaceLowest)
+        .overlay(alignment: .top) {
+            Rectangle().fill(palette.outlineVariant).frame(height: 1)
+        }
+    }
+
+    private func exportButton(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Text(title)
+                    .font(ValkFont.sans(12.5, weight: .semibold))
+                Image(systemName: "arrow.up.right.square")
+                    .font(.system(size: 12))
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 9)
+            .background(palette.surfaceLow)
+            .foregroundStyle(palette.onSurface)
+            .clipShape(RoundedRectangle(cornerRadius: 6))
+            .overlay(
+                RoundedRectangle(cornerRadius: 6)
+                    .stroke(palette.outlineVariant, lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: - Settings & Scanning Overlay
+
+    private var settingsSheet: some View {
+        NavigationStack {
+            Form {
+                Section("Appearance") {
+                    Picker("Theme", selection: $vm.themePreference) {
+                        ForEach(ThemePreference.allCases) { pref in
+                            Text(pref.label).tag(pref)
+                        }
+                    }
+                }
+
+                Section("Stockfish engine") {
+                    Toggle("Auto-run after scan", isOn: $vm.autoRunEngine)
+                    Toggle("Show best-move arrows", isOn: $vm.showBestMoveArrows)
+                    Picker("Engine lines", selection: $vm.multiPV) {
+                        Text("1 line").tag(1)
+                        Text("2 lines").tag(2)
+                        Text("3 lines").tag(3)
+                    }
+                    Picker("Search depth", selection: $vm.engineDepth) {
+                        Text("Depth 12 (fast)").tag(12)
+                        Text("Depth 16 (balanced)").tag(16)
+                        Text("Depth 20 (deep)").tag(20)
+                    }
+                }
+
+                Section("About") {
+                    HStack {
+                        Text("Vision engine")
+                        Spacer()
+                        Text("Core ML · On-device")
+                            .foregroundStyle(.secondary)
+                    }
+                    HStack {
+                        Text("Chess engine")
+                        Spacer()
+                        Text("Stockfish C++ (local)")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .navigationTitle("Preferences")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { showSettings = false }
+                }
+            }
+        }
+    }
+
+    private var scanningOverlay: some View {
+        ZStack {
+            palette.bg.opacity(0.88).ignoresSafeArea()
+            VStack(spacing: 12) {
+                ProgressView()
+                    .tint(palette.tertiary)
+                    .scaleEffect(1.2)
+                Text("Scanning chessboard…")
+                    .font(ValkFont.display(18))
+                    .foregroundStyle(palette.onSurface)
+                Text("Running on-device Core ML model")
+                    .font(ValkFont.sans(12.5))
+                    .foregroundStyle(palette.onSurfaceVariant)
+            }
+        }
+    }
+}

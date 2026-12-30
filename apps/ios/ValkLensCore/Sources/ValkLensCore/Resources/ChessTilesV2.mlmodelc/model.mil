@@ -1,0 +1,68 @@
+program(1.0)
+[buildInfo = dict<tensor<string, []>, tensor<string, []>>({{"coremlc-component-MIL", "3510.2.1"}, {"coremlc-version", "3500.32.1"}, {"coremltools-component-milinternal", ""}, {"coremltools-version", "9.0"}})]
+{
+    func main<ios17>(tensor<fp32, [64, 1024]> tiles) {
+            tensor<int32, [4]> view_shape_0 = const()[name = tensor<string, []>("view_shape_0"), val = tensor<int32, [4]>([-1, 1, 32, 32])];
+            tensor<string, []> tiles_to_fp16_dtype_0 = const()[name = tensor<string, []>("tiles_to_fp16_dtype_0"), val = tensor<string, []>("fp16")];
+            tensor<fp16, [64, 1024]> tiles_to_fp16 = cast(dtype = tiles_to_fp16_dtype_0, x = tiles)[name = tensor<string, []>("cast_1")];
+            tensor<fp16, [64, 1, 32, 32]> view_cast_fp16 = reshape(shape = view_shape_0, x = tiles_to_fp16)[name = tensor<string, []>("view_cast_fp16")];
+            tensor<int32, [2]> getitem_strides_0 = const()[name = tensor<string, []>("getitem_strides_0"), val = tensor<int32, [2]>([1, 1])];
+            tensor<int32, [2]> getitem_dilations_0 = const()[name = tensor<string, []>("getitem_dilations_0"), val = tensor<int32, [2]>([1, 1])];
+            tensor<int32, []> getitem_groups_0 = const()[name = tensor<string, []>("getitem_groups_0"), val = tensor<int32, []>(1)];
+            tensor<string, []> getitem_pad_type_0 = const()[name = tensor<string, []>("getitem_pad_type_0"), val = tensor<string, []>("custom")];
+            tensor<int32, [4]> getitem_pad_0 = const()[name = tensor<string, []>("getitem_pad_0"), val = tensor<int32, [4]>([1, 1, 1, 1])];
+            tensor<fp16, [32, 1, 3, 3]> net_conv1_weight_to_fp16 = const()[name = tensor<string, []>("net_conv1_weight_to_fp16"), val = tensor<fp16, [32, 1, 3, 3]>(BLOBFILE(path = tensor<string, []>("@model_path/weights/weight.bin"), offset = tensor<uint64, []>(64)))];
+            tensor<fp16, [32]> net_conv1_bias_to_fp16 = const()[name = tensor<string, []>("net_conv1_bias_to_fp16"), val = tensor<fp16, [32]>(BLOBFILE(path = tensor<string, []>("@model_path/weights/weight.bin"), offset = tensor<uint64, []>(704)))];
+            tensor<fp16, [64, 32, 32, 32]> getitem_cast_fp16 = conv(bias = net_conv1_bias_to_fp16, dilations = getitem_dilations_0, groups = getitem_groups_0, pad = getitem_pad_0, pad_type = getitem_pad_type_0, strides = getitem_strides_0, weight = net_conv1_weight_to_fp16, x = view_cast_fp16)[name = tensor<string, []>("getitem_cast_fp16")];
+            tensor<fp16, [64, 32, 32, 32]> relu_cast_fp16 = relu(x = getitem_cast_fp16)[name = tensor<string, []>("relu_cast_fp16")];
+            tensor<int32, [2]> max_pool2d_kernel_sizes_0 = const()[name = tensor<string, []>("max_pool2d_kernel_sizes_0"), val = tensor<int32, [2]>([2, 2])];
+            tensor<int32, [2]> max_pool2d_strides_0 = const()[name = tensor<string, []>("max_pool2d_strides_0"), val = tensor<int32, [2]>([2, 2])];
+            tensor<bool, []> max_pool2d_ceil_mode_0 = const()[name = tensor<string, []>("max_pool2d_ceil_mode_0"), val = tensor<bool, []>(false)];
+            tensor<string, []> max_pool2d_pad_type_0 = const()[name = tensor<string, []>("max_pool2d_pad_type_0"), val = tensor<string, []>("valid")];
+            tensor<int32, [4]> max_pool2d_pad_0 = const()[name = tensor<string, []>("max_pool2d_pad_0"), val = tensor<int32, [4]>([0, 0, 0, 0])];
+            tensor<fp16, [64, 32, 16, 16]> max_pool2d_cast_fp16 = max_pool(ceil_mode = max_pool2d_ceil_mode_0, kernel_sizes = max_pool2d_kernel_sizes_0, pad = max_pool2d_pad_0, pad_type = max_pool2d_pad_type_0, strides = max_pool2d_strides_0, x = relu_cast_fp16)[name = tensor<string, []>("max_pool2d_cast_fp16")];
+            tensor<int32, [2]> getitem_3_strides_0 = const()[name = tensor<string, []>("getitem_3_strides_0"), val = tensor<int32, [2]>([1, 1])];
+            tensor<int32, [2]> getitem_3_dilations_0 = const()[name = tensor<string, []>("getitem_3_dilations_0"), val = tensor<int32, [2]>([1, 1])];
+            tensor<int32, []> getitem_3_groups_0 = const()[name = tensor<string, []>("getitem_3_groups_0"), val = tensor<int32, []>(1)];
+            tensor<string, []> getitem_3_pad_type_0 = const()[name = tensor<string, []>("getitem_3_pad_type_0"), val = tensor<string, []>("custom")];
+            tensor<int32, [4]> getitem_3_pad_0 = const()[name = tensor<string, []>("getitem_3_pad_0"), val = tensor<int32, [4]>([1, 1, 1, 1])];
+            tensor<fp16, [64, 32, 3, 3]> net_conv2_weight_to_fp16 = const()[name = tensor<string, []>("net_conv2_weight_to_fp16"), val = tensor<fp16, [64, 32, 3, 3]>(BLOBFILE(path = tensor<string, []>("@model_path/weights/weight.bin"), offset = tensor<uint64, []>(832)))];
+            tensor<fp16, [64]> net_conv2_bias_to_fp16 = const()[name = tensor<string, []>("net_conv2_bias_to_fp16"), val = tensor<fp16, [64]>(BLOBFILE(path = tensor<string, []>("@model_path/weights/weight.bin"), offset = tensor<uint64, []>(37760)))];
+            tensor<fp16, [64, 64, 16, 16]> getitem_3_cast_fp16 = conv(bias = net_conv2_bias_to_fp16, dilations = getitem_3_dilations_0, groups = getitem_3_groups_0, pad = getitem_3_pad_0, pad_type = getitem_3_pad_type_0, strides = getitem_3_strides_0, weight = net_conv2_weight_to_fp16, x = max_pool2d_cast_fp16)[name = tensor<string, []>("getitem_3_cast_fp16")];
+            tensor<fp16, [64, 64, 16, 16]> relu_1_cast_fp16 = relu(x = getitem_3_cast_fp16)[name = tensor<string, []>("relu_1_cast_fp16")];
+            tensor<int32, [2]> max_pool2d_1_kernel_sizes_0 = const()[name = tensor<string, []>("max_pool2d_1_kernel_sizes_0"), val = tensor<int32, [2]>([2, 2])];
+            tensor<int32, [2]> max_pool2d_1_strides_0 = const()[name = tensor<string, []>("max_pool2d_1_strides_0"), val = tensor<int32, [2]>([2, 2])];
+            tensor<bool, []> max_pool2d_1_ceil_mode_0 = const()[name = tensor<string, []>("max_pool2d_1_ceil_mode_0"), val = tensor<bool, []>(false)];
+            tensor<string, []> max_pool2d_1_pad_type_0 = const()[name = tensor<string, []>("max_pool2d_1_pad_type_0"), val = tensor<string, []>("valid")];
+            tensor<int32, [4]> max_pool2d_1_pad_0 = const()[name = tensor<string, []>("max_pool2d_1_pad_0"), val = tensor<int32, [4]>([0, 0, 0, 0])];
+            tensor<fp16, [64, 64, 8, 8]> max_pool2d_1_cast_fp16 = max_pool(ceil_mode = max_pool2d_1_ceil_mode_0, kernel_sizes = max_pool2d_1_kernel_sizes_0, pad = max_pool2d_1_pad_0, pad_type = max_pool2d_1_pad_type_0, strides = max_pool2d_1_strides_0, x = relu_1_cast_fp16)[name = tensor<string, []>("max_pool2d_1_cast_fp16")];
+            tensor<int32, [2]> getitem_6_strides_0 = const()[name = tensor<string, []>("getitem_6_strides_0"), val = tensor<int32, [2]>([1, 1])];
+            tensor<int32, [2]> getitem_6_dilations_0 = const()[name = tensor<string, []>("getitem_6_dilations_0"), val = tensor<int32, [2]>([1, 1])];
+            tensor<int32, []> getitem_6_groups_0 = const()[name = tensor<string, []>("getitem_6_groups_0"), val = tensor<int32, []>(1)];
+            tensor<string, []> getitem_6_pad_type_0 = const()[name = tensor<string, []>("getitem_6_pad_type_0"), val = tensor<string, []>("custom")];
+            tensor<int32, [4]> getitem_6_pad_0 = const()[name = tensor<string, []>("getitem_6_pad_0"), val = tensor<int32, [4]>([1, 1, 1, 1])];
+            tensor<fp16, [64, 64, 3, 3]> net_conv3_weight_to_fp16 = const()[name = tensor<string, []>("net_conv3_weight_to_fp16"), val = tensor<fp16, [64, 64, 3, 3]>(BLOBFILE(path = tensor<string, []>("@model_path/weights/weight.bin"), offset = tensor<uint64, []>(37952)))];
+            tensor<fp16, [64]> net_conv3_bias_to_fp16 = const()[name = tensor<string, []>("net_conv3_bias_to_fp16"), val = tensor<fp16, [64]>(BLOBFILE(path = tensor<string, []>("@model_path/weights/weight.bin"), offset = tensor<uint64, []>(111744)))];
+            tensor<fp16, [64, 64, 8, 8]> getitem_6_cast_fp16 = conv(bias = net_conv3_bias_to_fp16, dilations = getitem_6_dilations_0, groups = getitem_6_groups_0, pad = getitem_6_pad_0, pad_type = getitem_6_pad_type_0, strides = getitem_6_strides_0, weight = net_conv3_weight_to_fp16, x = max_pool2d_1_cast_fp16)[name = tensor<string, []>("getitem_6_cast_fp16")];
+            tensor<fp16, [64, 64, 8, 8]> relu_2_cast_fp16 = relu(x = getitem_6_cast_fp16)[name = tensor<string, []>("relu_2_cast_fp16")];
+            tensor<int32, [2]> max_pool2d_2_kernel_sizes_0 = const()[name = tensor<string, []>("max_pool2d_2_kernel_sizes_0"), val = tensor<int32, [2]>([2, 2])];
+            tensor<int32, [2]> max_pool2d_2_strides_0 = const()[name = tensor<string, []>("max_pool2d_2_strides_0"), val = tensor<int32, [2]>([2, 2])];
+            tensor<bool, []> max_pool2d_2_ceil_mode_0 = const()[name = tensor<string, []>("max_pool2d_2_ceil_mode_0"), val = tensor<bool, []>(false)];
+            tensor<string, []> max_pool2d_2_pad_type_0 = const()[name = tensor<string, []>("max_pool2d_2_pad_type_0"), val = tensor<string, []>("valid")];
+            tensor<int32, [4]> max_pool2d_2_pad_0 = const()[name = tensor<string, []>("max_pool2d_2_pad_0"), val = tensor<int32, [4]>([0, 0, 0, 0])];
+            tensor<fp16, [64, 64, 4, 4]> max_pool2d_2_cast_fp16 = max_pool(ceil_mode = max_pool2d_2_ceil_mode_0, kernel_sizes = max_pool2d_2_kernel_sizes_0, pad = max_pool2d_2_pad_0, pad_type = max_pool2d_2_pad_type_0, strides = max_pool2d_2_strides_0, x = relu_2_cast_fp16)[name = tensor<string, []>("max_pool2d_2_cast_fp16")];
+            tensor<int32, [2]> view_1_shape_0 = const()[name = tensor<string, []>("view_1_shape_0"), val = tensor<int32, [2]>([64, 1024])];
+            tensor<fp16, [64, 1024]> view_1_cast_fp16 = reshape(shape = view_1_shape_0, x = max_pool2d_2_cast_fp16)[name = tensor<string, []>("view_1_cast_fp16")];
+            tensor<fp16, [256, 1024]> net_fc1_weight_to_fp16 = const()[name = tensor<string, []>("net_fc1_weight_to_fp16"), val = tensor<fp16, [256, 1024]>(BLOBFILE(path = tensor<string, []>("@model_path/weights/weight.bin"), offset = tensor<uint64, []>(111936)))];
+            tensor<fp16, [256]> linear_bias_0_to_fp16 = const()[name = tensor<string, []>("linear_bias_0_to_fp16"), val = tensor<fp16, [256]>(BLOBFILE(path = tensor<string, []>("@model_path/weights/weight.bin"), offset = tensor<uint64, []>(636288)))];
+            tensor<fp16, [64, 256]> linear_cast_fp16 = linear(bias = linear_bias_0_to_fp16, weight = net_fc1_weight_to_fp16, x = view_1_cast_fp16)[name = tensor<string, []>("linear_cast_fp16")];
+            tensor<fp16, [64, 256]> relu_3_cast_fp16 = relu(x = linear_cast_fp16)[name = tensor<string, []>("relu_3_cast_fp16")];
+            tensor<fp16, [13, 256]> net_fc2_weight_to_fp16 = const()[name = tensor<string, []>("net_fc2_weight_to_fp16"), val = tensor<fp16, [13, 256]>(BLOBFILE(path = tensor<string, []>("@model_path/weights/weight.bin"), offset = tensor<uint64, []>(636864)))];
+            tensor<fp16, [13]> linear_1_bias_0_to_fp16 = const()[name = tensor<string, []>("linear_1_bias_0_to_fp16"), val = tensor<fp16, [13]>(BLOBFILE(path = tensor<string, []>("@model_path/weights/weight.bin"), offset = tensor<uint64, []>(643584)))];
+            tensor<fp16, [64, 13]> linear_1_cast_fp16 = linear(bias = linear_1_bias_0_to_fp16, weight = net_fc2_weight_to_fp16, x = relu_3_cast_fp16)[name = tensor<string, []>("linear_1_cast_fp16")];
+            tensor<int32, []> probs_axis_0 = const()[name = tensor<string, []>("probs_axis_0"), val = tensor<int32, []>(1)];
+            tensor<fp16, [64, 13]> probs_cast_fp16 = softmax(axis = probs_axis_0, x = linear_1_cast_fp16)[name = tensor<string, []>("probs_cast_fp16")];
+            tensor<string, []> probs_cast_fp16_to_fp32_dtype_0 = const()[name = tensor<string, []>("probs_cast_fp16_to_fp32_dtype_0"), val = tensor<string, []>("fp32")];
+            tensor<fp32, [64, 13]> probs = cast(dtype = probs_cast_fp16_to_fp32_dtype_0, x = probs_cast_fp16)[name = tensor<string, []>("cast_0")];
+        } -> (probs);
+}

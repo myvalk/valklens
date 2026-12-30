@@ -3,6 +3,10 @@ dist/
 .DS_Store
 *.log
 *.zip
+.build/
+xcuserdata/
+*.xcuserstate
+DerivedData/
 apps/chrome-extension/public/models/
 apps/chrome-extension/public/engine/
 apps/chrome-extension/public/ort/
