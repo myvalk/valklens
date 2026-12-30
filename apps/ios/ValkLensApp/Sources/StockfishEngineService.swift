@@ -42,7 +42,9 @@ public final class StockfishEngineService {
     public private(set) var error: String?
 
     private var engine: Engine?
+    private var isStarting = false
     private var listenTask: Task<Void, Never>?
+    private var pendingFEN: String?
     private var activeTurn: SideColor = .white
     private var multiPV: Int = 2
     private var targetDepth: Int = 16
@@ -60,6 +62,9 @@ public final class StockfishEngineService {
             Task {
                 await engine.send(command: .stop)
                 await engine.send(command: .setoption(id: "MultiPV", value: "\(clampedPV)"))
+                if let fen = self.pendingFEN, self.isRunning {
+                    await self.dispatchSearch(engine: engine, fen: fen)
+                }
             }
         }
     }
@@ -73,64 +78,106 @@ public final class StockfishEngineService {
             return
         }
 
+        guard Bundle.main.url(forResource: "nn-1111cefa1111", withExtension: "nnue") != nil,
+              Bundle.main.url(forResource: "nn-37f18f62d772", withExtension: "nnue") != nil else {
+            stop()
+            error = "Stockfish NNUE network files are missing from the app bundle."
+            return
+        }
+
         error = nil
+        pendingFEN = fen
         activeTurn = pos.turn
         depth = 0
         lines = []
         isRunning = true
 
-        Task {
-            await ensureStarted()
-            guard let engine else { return }
-            await engine.send(command: .stop)
-            await engine.send(command: .setoption(id: "MultiPV", value: "\(multiPV)"))
-            await engine.send(command: .position(.fen(fen)))
-            await engine.send(command: .go(depth: targetDepth))
+        if let engine, isReady {
+            Task {
+                await dispatchSearch(engine: engine, fen: fen)
+            }
+        } else {
+            startEngineIfNeeded()
         }
     }
 
     public func stop() {
+        pendingFEN = nil
         isRunning = false
-        guard let engine else { return }
+        guard let engine, isReady else { return }
         Task {
             await engine.send(command: .stop)
         }
     }
 
     public func shutdown() {
+        pendingFEN = nil
         listenTask?.cancel()
         listenTask = nil
         let old = engine
         engine = nil
         isReady = false
+        isStarting = false
         isRunning = false
         Task {
             await old?.stop()
         }
     }
 
-    private func ensureStarted() async {
-        if engine != nil && isReady { return }
+    private func startEngineIfNeeded() {
+        guard !isStarting && !isReady else { return }
+        isStarting = true
+
         let sf = Engine(type: .stockfish)
         self.engine = sf
 
-        await sf.start()
-        isReady = true
-
         listenTask?.cancel()
         listenTask = Task { [weak self] in
-            guard let stream = await sf.responseStream else { return }
+            // Start the engine setup handshake; performInitialSetup runs inside ChessKitEngine
+            // right before `.readyok` is yielded on `responseStream`.
+            await sf.start(multipv: self?.multiPV ?? 2)
+
+            guard let stream = await sf.responseStream else {
+                await MainActor.run {
+                    self?.isStarting = false
+                    self?.isRunning = false
+                    self?.error = "Failed to open Stockfish response stream."
+                }
+                return
+            }
+
             for await response in stream {
                 guard let self, !Task.isCancelled else { break }
-                self.handle(response)
+                self.handle(response, engine: sf)
             }
         }
     }
 
-    private func handle(_ response: EngineResponse) {
+    private func dispatchSearch(engine: Engine, fen: String) async {
+        guard await engine.isRunning else { return }
+        await engine.send(command: .stop)
+        await engine.send(command: .setoption(id: "MultiPV", value: "\(multiPV)"))
+        await engine.send(command: .position(.fen(fen)))
+        await engine.send(command: .go(depth: targetDepth))
+    }
+
+    private func handle(_ response: EngineResponse, engine: Engine) {
         switch response {
+        case .readyok:
+            // ChessKitEngine runs performInitialSetup (setting isRunning = true, EvalFile, Threads, MultiPV)
+            // immediately before yielding `.readyok`.
+            if !isReady {
+                isReady = true
+                isStarting = false
+                if let fen = pendingFEN {
+                    Task {
+                        await dispatchSearch(engine: engine, fen: fen)
+                    }
+                }
+            }
+
         case .info(let info):
-            guard let score = info.score, let pv = info.pv, !pv.isEmpty else { return }
+            guard isRunning, let score = info.score, let pv = info.pv, !pv.isEmpty else { return }
             let d = info.depth ?? depth
             let mpv = info.multipv ?? 1
             let sign = activeTurn == .white ? 1 : -1

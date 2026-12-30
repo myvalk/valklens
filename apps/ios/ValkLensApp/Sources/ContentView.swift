@@ -203,7 +203,7 @@ public struct ContentView: View {
     // MARK: - Sub-Toolbar
 
     private var subToolbar: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 4) {
             // Side-to-move pill switcher
             HStack(spacing: 2) {
                 turnPillButton(side: .white, symbol: "♔", title: "White")
@@ -213,8 +213,9 @@ public struct ContentView: View {
             .background(palette.surfaceContainer)
             .clipShape(Capsule())
             .overlay(Capsule().stroke(palette.outlineVariant, lineWidth: 1))
+            .fixedSize(horizontal: true, vertical: false)
 
-            Spacer()
+            Spacer(minLength: 4)
 
             if vm.timeline != nil {
                 toolbarIcon("photo.badge.plus", label: "Upload image") {
@@ -249,7 +250,7 @@ public struct ContentView: View {
                 showSettings = true
             }
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 10)
         .padding(.vertical, 7)
         .background(palette.surfaceLow)
         .overlay(alignment: .bottom) {
@@ -262,11 +263,14 @@ public struct ContentView: View {
         return Button {
             vm.setTurn(side)
         } label: {
-            HStack(spacing: 4) {
-                Text(symbol).font(.system(size: 12))
-                Text(title).font(ValkFont.sans(11.5, weight: .semibold))
+            HStack(spacing: 3) {
+                Text(symbol).font(.system(size: 11))
+                Text(title)
+                    .font(ValkFont.sans(11.5, weight: .semibold))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
             }
-            .padding(.horizontal, 9)
+            .padding(.horizontal, 8)
             .padding(.vertical, 4)
             .background(active ? palette.surfaceLowest : .clear)
             .foregroundStyle(active ? palette.onSurface : palette.onSurfaceVariant)
@@ -284,9 +288,9 @@ public struct ContentView: View {
     ) -> some View {
         Button(action: action) {
             Image(systemName: systemName)
-                .font(.system(size: 14, weight: .medium))
+                .font(.system(size: 13.5, weight: .medium))
                 .foregroundStyle(active ? palette.onPrimary : (tint ?? palette.onSurfaceVariant))
-                .frame(width: 30, height: 30)
+                .frame(width: 27, height: 28)
                 .background(active ? palette.primary : .clear)
                 .clipShape(RoundedRectangle(cornerRadius: 6))
         }

@@ -23,6 +23,8 @@
 		A10000230000000000000001 /* PlusJakartaSans-Medium.ttf in Resources */ = {isa = PBXBuildFile; fileRef = B10000230000000000000001 /* PlusJakartaSans-Medium.ttf */; };
 		A10000240000000000000001 /* PlusJakartaSans-SemiBold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = B10000240000000000000001 /* PlusJakartaSans-SemiBold.ttf */; };
 		A10000250000000000000001 /* JetBrainsMono-Medium.ttf in Resources */ = {isa = PBXBuildFile; fileRef = B10000250000000000000001 /* JetBrainsMono-Medium.ttf */; };
+		A10000260000000000000001 /* nn-1111cefa1111.nnue in Resources */ = {isa = PBXBuildFile; fileRef = B10000260000000000000001 /* nn-1111cefa1111.nnue */; };
+		A10000270000000000000001 /* nn-37f18f62d772.nnue in Resources */ = {isa = PBXBuildFile; fileRef = B10000270000000000000001 /* nn-37f18f62d772.nnue */; };
 		A10000300000000000000001 /* ValkLensCore in Frameworks */ = {isa = PBXBuildFile; productRef = D10000010000000000000001 /* ValkLensCore */; };
 		A10000310000000000000001 /* ChessKitEngine in Frameworks */ = {isa = PBXBuildFile; productRef = D10000020000000000000001 /* ChessKitEngine */; };
 /* End PBXBuildFile section */
@@ -46,6 +48,8 @@
 		B10000230000000000000001 /* PlusJakartaSans-Medium.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "PlusJakartaSans-Medium.ttf"; sourceTree = "<group>"; };
 		B10000240000000000000001 /* PlusJakartaSans-SemiBold.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "PlusJakartaSans-SemiBold.ttf"; sourceTree = "<group>"; };
 		B10000250000000000000001 /* JetBrainsMono-Medium.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "JetBrainsMono-Medium.ttf"; sourceTree = "<group>"; };
+		B10000260000000000000001 /* nn-1111cefa1111.nnue */ = {isa = PBXFileReference; lastKnownFileType = file; path = "nn-1111cefa1111.nnue"; sourceTree = "<group>"; };
+		B10000270000000000000001 /* nn-37f18f62d772.nnue */ = {isa = PBXFileReference; lastKnownFileType = file; path = "nn-37f18f62d772.nnue"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -101,8 +105,18 @@
 				B10000190000000000000001 /* Info.plist */,
 				B10000200000000000000001 /* Assets.xcassets */,
 				C20000040000000000000001 /* Fonts */,
+				C20000050000000000000001 /* Engine */,
 			);
 			path = Resources;
+			sourceTree = "<group>";
+		};
+		C20000050000000000000001 /* Engine */ = {
+			isa = PBXGroup;
+			children = (
+				B10000260000000000000001 /* nn-1111cefa1111.nnue */,
+				B10000270000000000000001 /* nn-37f18f62d772.nnue */,
+			);
+			path = Engine;
 			sourceTree = "<group>";
 		};
 		C20000040000000000000001 /* Fonts */ = {
@@ -192,6 +206,8 @@
 				A10000230000000000000001 /* PlusJakartaSans-Medium.ttf in Resources */,
 				A10000240000000000000001 /* PlusJakartaSans-SemiBold.ttf in Resources */,
 				A10000250000000000000001 /* JetBrainsMono-Medium.ttf in Resources */,
+				A10000260000000000000001 /* nn-1111cefa1111.nnue in Resources */,
+				A10000270000000000000001 /* nn-37f18f62d772.nnue in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

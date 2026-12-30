@@ -7,6 +7,7 @@ dist/
 xcuserdata/
 *.xcuserstate
 DerivedData/
+*.nnue
 apps/chrome-extension/public/models/
 apps/chrome-extension/public/engine/
 apps/chrome-extension/public/ort/

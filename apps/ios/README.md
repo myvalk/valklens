@@ -14,9 +14,13 @@ Native **SwiftUI (iOS 17+)** companion app for **ValkLens** built with the **Val
   - **Valk Design System:** Bundled offline **Fraunces**, **Plus Jakarta Sans**, and **JetBrains Mono** TTF fonts, adaptive Light/Dark Atelier themes, and iPhone/iPad responsive layout.
 
 ## Build & Run in Xcode
-1. Open `apps/ios/ValkLens.xcodeproj` in **Xcode 16 / 26+**.
-2. Wait ~10 seconds for Swift Package Manager to resolve `ChessKitEngine`.
-3. Select an iPhone or iPad Simulator (or your connected device with your Team under **Signing & Capabilities**) and press **Run (`⌘R`)**.
+1. Download the Stockfish 17 NNUE neural networks once (excluded from git due to size):
+   ```bash
+   ./apps/ios/scripts/download-nnue.sh
+   ```
+2. Open `apps/ios/ValkLens.xcodeproj` in **Xcode 16 / 26+**.
+3. Wait ~10 seconds for Swift Package Manager to resolve `ChessKitEngine`.
+4. Select an iPhone or iPad Simulator (or your connected device with your Team under **Signing & Capabilities**) and press **Run (`⌘R`)**.
 
 ## Run Core & Core ML Unit Tests
 ```bash
