@@ -4,10 +4,47 @@ import type {
   RuntimeMessage,
 } from '../shared/messages';
 
-// Open ValkLens natively in Chrome's Side Panel whenever the user clicks the toolbar icon
-chrome.sidePanel
-  .setPanelBehavior({ openPanelOnActionClick: true })
-  .catch(() => undefined);
+const TAB_STORAGE_PREFIX = 'valklens_tab_v1_';
+
+function disableGlobalSidePanel(): void {
+  chrome.sidePanel
+    .setPanelBehavior({ openPanelOnActionClick: false })
+    .catch(() => undefined);
+  chrome.sidePanel.setOptions({ enabled: false }).catch(() => undefined);
+}
+
+chrome.runtime.onInstalled.addListener(() => {
+  disableGlobalSidePanel();
+});
+
+chrome.runtime.onStartup.addListener(() => {
+  disableGlobalSidePanel();
+});
+
+// Open a tab-specific Side Panel when the user clicks the ValkLens toolbar icon.
+// Both setOptions and open are invoked synchronously in the click turn (without
+// awaiting between them) so Chrome preserves the user-gesture token for open().
+chrome.action.onClicked.addListener((tab) => {
+  const tabId = tab.id;
+  if (tabId === undefined) return;
+
+  chrome.sidePanel
+    .setOptions({
+      tabId,
+      path: `widget.html?tabId=${tabId}`,
+      enabled: true,
+    })
+    .catch(() => undefined);
+
+  chrome.sidePanel.open({ tabId }).catch(() => undefined);
+});
+
+// Clean up persisted per-tab workspace state when a tab is closed
+chrome.tabs.onRemoved.addListener((tabId) => {
+  chrome.storage.session
+    ?.remove(`${TAB_STORAGE_PREFIX}${tabId}`)
+    .catch(() => undefined);
+});
 
 function isInjectableUrl(url?: string): boolean {
   if (!url) return false;
@@ -18,13 +55,21 @@ function isInjectableUrl(url?: string): boolean {
   );
 }
 
-async function getActiveTab(): Promise<chrome.tabs.Tab | null> {
+async function resolveTargetTab(requestedTabId?: number): Promise<chrome.tabs.Tab | null> {
+  if (typeof requestedTabId === 'number') {
+    try {
+      const tab = await chrome.tabs.get(requestedTabId);
+      if (tab) return tab;
+    } catch {
+      // Fall back to active tab lookup
+    }
+  }
   const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
   return tab ?? null;
 }
 
-async function captureActiveTab(): Promise<CaptureTabResponse> {
-  const tab = await getActiveTab();
+async function captureActiveTab(requestedTabId?: number): Promise<CaptureTabResponse> {
+  const tab = await resolveTargetTab(requestedTabId);
   if (!tab || tab.windowId === undefined) {
     return { ok: false, error: 'No active browser tab found to capture.' };
   }
@@ -44,8 +89,10 @@ async function captureActiveTab(): Promise<CaptureTabResponse> {
   }
 }
 
-async function startSelectAreaOnActiveTab(): Promise<ActionResponse> {
-  const tab = await getActiveTab();
+async function startSelectAreaOnActiveTab(
+  requestedTabId?: number
+): Promise<ActionResponse> {
+  const tab = await resolveTargetTab(requestedTabId);
   if (!tab?.id) {
     return { ok: false, error: 'No active tab available.' };
   }
@@ -80,23 +127,25 @@ async function startSelectAreaOnActiveTab(): Promise<ActionResponse> {
 chrome.runtime.onMessage.addListener(
   (message: RuntimeMessage, sender, sendResponse) => {
     if (message.type === 'VALKLENS_CAPTURE_ACTIVE_TAB') {
-      void captureActiveTab().then(sendResponse);
+      void captureActiveTab(message.tabId).then(sendResponse);
       return true;
     }
 
     if (message.type === 'VALKLENS_START_SELECT_AREA') {
-      void startSelectAreaOnActiveTab().then(sendResponse);
+      void startSelectAreaOnActiveTab(message.tabId).then(sendResponse);
       return true;
     }
 
     if (message.type === 'VALKLENS_AREA_SELECTED') {
       const windowId = sender.tab?.windowId;
+      const tabId = sender.tab?.id;
       chrome.tabs
         .captureVisibleTab(windowId as number, { format: 'png' })
         .then((dataUrl) => {
           chrome.runtime
             .sendMessage({
               type: 'VALKLENS_AREA_CAPTURED',
+              tabId,
               dataUrl,
               cropRect: message.cropRect,
             } satisfies RuntimeMessage)
@@ -109,6 +158,7 @@ chrome.runtime.onMessage.addListener(
           chrome.runtime
             .sendMessage({
               type: 'VALKLENS_AREA_ERROR',
+              tabId,
               error,
             } satisfies RuntimeMessage)
             .catch(() => undefined);
@@ -119,7 +169,10 @@ chrome.runtime.onMessage.addListener(
 
     if (message.type === 'VALKLENS_AREA_CANCELLED') {
       chrome.runtime
-        .sendMessage({ type: 'VALKLENS_AREA_CANCELLED' } satisfies RuntimeMessage)
+        .sendMessage({
+          type: 'VALKLENS_AREA_CANCELLED',
+          tabId: sender.tab?.id,
+        } satisfies RuntimeMessage)
         .catch(() => undefined);
       sendResponse({ ok: true } satisfies ActionResponse);
       return false;

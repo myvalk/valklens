@@ -8,14 +8,14 @@ export interface CropRect {
 
 /** Messages exchanged over chrome.runtime between Side Panel, Background, and Tab Overlay */
 export type RuntimeMessage =
-  | { type: 'VALKLENS_CAPTURE_ACTIVE_TAB' }
-  | { type: 'VALKLENS_START_SELECT_AREA' }
+  | { type: 'VALKLENS_CAPTURE_ACTIVE_TAB'; tabId?: number }
+  | { type: 'VALKLENS_START_SELECT_AREA'; tabId?: number }
   | { type: 'VALKLENS_OPEN_TAB'; url: string }
   | { type: 'VALKLENS_OVERLAY_START' }
   | { type: 'VALKLENS_AREA_SELECTED'; cropRect: CropRect }
-  | { type: 'VALKLENS_AREA_CANCELLED' }
-  | { type: 'VALKLENS_AREA_CAPTURED'; dataUrl: string; cropRect: CropRect }
-  | { type: 'VALKLENS_AREA_ERROR'; error: string };
+  | { type: 'VALKLENS_AREA_CANCELLED'; tabId?: number }
+  | { type: 'VALKLENS_AREA_CAPTURED'; tabId?: number; dataUrl: string; cropRect: CropRect }
+  | { type: 'VALKLENS_AREA_ERROR'; tabId?: number; error: string };
 
 export interface CaptureTabResponse {
   ok: boolean;
