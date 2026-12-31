@@ -7,6 +7,7 @@ public struct ContentView: View {
     @Environment(\.colorScheme) private var systemScheme
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.openURL) private var openURL
+    @Environment(\.scenePhase) private var scenePhase
 
     @State private var vm = ValkLensViewModel()
     @State private var photoItem: PhotosPickerItem?
@@ -48,8 +49,13 @@ public struct ContentView: View {
                         if let timeline = vm.timeline, let pos = vm.currentPosition, let fen = vm.currentFEN {
                             if horizontalSizeClass == .regular {
                                 HStack(alignment: .top, spacing: 14) {
-                                    boardCard(timeline: timeline, position: pos)
-                                        .frame(maxWidth: 460)
+                                    VStack(spacing: 10) {
+                                        if let tournament = vm.broadcastTournament {
+                                            broadcastBar(tournament: tournament)
+                                        }
+                                        boardCard(timeline: timeline, position: pos)
+                                    }
+                                    .frame(maxWidth: 460)
                                     VStack(spacing: 12) {
                                         engineCard(fen: fen)
                                         fenPgnCard
@@ -57,6 +63,9 @@ public struct ContentView: View {
                                     .frame(maxWidth: .infinity)
                                 }
                             } else {
+                                if let tournament = vm.broadcastTournament {
+                                    broadcastBar(tournament: tournament)
+                                }
                                 boardCard(timeline: timeline, position: pos)
                                 engineCard(fen: fen)
                                 fenPgnCard
@@ -118,6 +127,25 @@ public struct ContentView: View {
             settingsSheet
                 .presentationDetents([.medium])
         }
+        .sheet(isPresented: $vm.broadcastModalOpen) {
+            BroadcastConnectSheet(
+                initialValue: vm.broadcastTournament.map { "https://view.livechesscloud.com/#\($0.id)" }
+                    ?? vm.lastBroadcastInput,
+                isLoading: vm.broadcastLoading,
+                errorMessage: vm.broadcastModalError,
+                palette: palette,
+                onConnect: { input in
+                    vm.connectToBroadcast(input: input)
+                },
+                onCancel: {
+                    vm.broadcastModalOpen = false
+                }
+            )
+            .presentationDetents([.fraction(0.46), .medium])
+        }
+        .onChange(of: scenePhase) { _, nextPhase in
+            vm.setSceneActive(nextPhase == .active)
+        }
     }
 
     // MARK: - Command Header
@@ -176,6 +204,12 @@ public struct ContentView: View {
                 }
 
                 Divider()
+
+                Button {
+                    vm.openBroadcastSheet()
+                } label: {
+                    Label("Live broadcast", systemImage: "dot.radiowaves.left.and.right")
+                }
 
                 Button {
                     vm.openBoardEditor()
@@ -320,12 +354,14 @@ public struct ContentView: View {
     // MARK: - Welcome / Capture Empty State
 
     private var emptyWelcomeView: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        let hasCamera = UIImagePickerController.isSourceTypeAvailable(.camera)
+
+        return VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Scan a chessboard")
                     .font(ValkFont.display(26))
                     .foregroundStyle(palette.onSurface)
-                Text("Import a screenshot from Photos, paste from clipboard, or snap a diagram to convert into FEN and analyze offline with Stockfish.")
+                Text("Import a screenshot from Photos, follow a LiveChessCloud broadcast, or snap a diagram to convert into FEN and analyze offline with Stockfish.")
                     .font(ValkFont.sans(13.5))
                     .foregroundStyle(palette.onSurfaceVariant)
             }
@@ -343,13 +379,13 @@ public struct ContentView: View {
                 captureTile(
                     icon: "doc.on.clipboard",
                     title: "Paste clipboard",
-                    subtitle: "Screenshot or FEN",
+                    subtitle: "Image, FEN, or URL",
                     featured: false
                 ) {
                     vm.pasteFromClipboard()
                 }
 
-                if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                if hasCamera {
                     captureTile(
                         icon: "camera",
                         title: "Camera scanner",
@@ -361,13 +397,47 @@ public struct ContentView: View {
                 }
 
                 captureTile(
-                    icon: "square.grid.3x3",
-                    title: "Board editor",
-                    subtitle: "Set up any position",
+                    icon: "dot.radiowaves.left.and.right",
+                    title: "Live broadcast",
+                    subtitle: "Follow LiveChessCloud",
                     featured: false
                 ) {
-                    vm.openBoardEditor()
+                    vm.openBroadcastSheet()
                 }
+
+                if !hasCamera {
+                    captureTile(
+                        icon: "square.grid.3x3",
+                        title: "Board editor",
+                        subtitle: "Set up any position",
+                        featured: false
+                    ) {
+                        vm.openBoardEditor()
+                    }
+                }
+            }
+
+            if hasCamera {
+                Button {
+                    vm.openBoardEditor()
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "square.grid.3x3")
+                            .font(.system(size: 14, weight: .semibold))
+                        Text("Open board editor")
+                            .font(ValkFont.sans(13, weight: .semibold))
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 11)
+                    .background(palette.surfaceLowest)
+                    .foregroundStyle(palette.onSurface)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8)
+                            .stroke(palette.outlineVariant, lineWidth: 1)
+                    )
+                }
+                .buttonStyle(.plain)
             }
         }
         .padding(.top, 8)
@@ -613,10 +683,58 @@ public struct ContentView: View {
         }
     }
 
+    // MARK: - Live Broadcast Bar & Player Helpers
+
+    private func broadcastBar(tournament: BroadcastTournament) -> some View {
+        BroadcastBarView(
+            tournament: tournament,
+            roundNumber: vm.broadcastRound,
+            pairings: vm.broadcastPairings,
+            boardNumber: vm.broadcastBoard,
+            isGameLive: vm.liveGame?.live ?? false,
+            gameResult: vm.liveGame?.result ?? vm.activeBroadcastPairing?.result,
+            isLoading: vm.broadcastLoading,
+            palette: palette,
+            onSelectRound: { round in vm.selectBroadcastRound(round) },
+            onSelectBoard: { board in vm.selectBroadcastBoard(board) },
+            onChangeBroadcast: { vm.openBroadcastSheet() },
+            onExitBroadcast: { vm.exitBroadcast() }
+        )
+    }
+
+    private func broadcastScoreText(for side: SideColor, result: String?) -> String? {
+        guard let result else { return nil }
+        switch result {
+        case "1-0": return side == .white ? "1" : "0"
+        case "0-1": return side == .white ? "0" : "1"
+        case "½-½": return "½"
+        default: return nil
+        }
+    }
+
     // MARK: - Board Card
 
     private func boardCard(timeline: GameTimeline, position: ChessPosition) -> some View {
-        VStack(spacing: 0) {
+        let broadcastPairing = vm.broadcastTournament != nil ? vm.activeBroadcastPairing : nil
+        let topSide: SideColor = vm.orientation == .white ? .black : .white
+        let bottomSide: SideColor = vm.orientation
+        let gameResult = vm.liveGame?.result ?? broadcastPairing?.result
+
+        return VStack(spacing: 0) {
+            if let pairing = broadcastPairing {
+                let topPlayer = topSide == .white ? pairing.white : pairing.black
+                let topClock = topSide == .white ? vm.liveGame?.whiteClockSec : vm.liveGame?.blackClockSec
+                BroadcastPlayerStripView(
+                    side: topSide,
+                    player: topPlayer,
+                    clockSeconds: topClock,
+                    isClockRunning: vm.liveGame?.clockRunning == topSide,
+                    scoreText: broadcastScoreText(for: topSide, result: gameResult),
+                    isTop: true,
+                    palette: palette
+                )
+            }
+
             HStack(alignment: .top, spacing: 6) {
                 EvalBarView(
                     topLine: vm.stockfish.lines.first,
@@ -644,6 +762,20 @@ public struct ContentView: View {
             .padding(.top, 8)
             .padding(.bottom, 6)
 
+            if let pairing = broadcastPairing {
+                let bottomPlayer = bottomSide == .white ? pairing.white : pairing.black
+                let bottomClock = bottomSide == .white ? vm.liveGame?.whiteClockSec : vm.liveGame?.blackClockSec
+                BroadcastPlayerStripView(
+                    side: bottomSide,
+                    player: bottomPlayer,
+                    clockSeconds: bottomClock,
+                    isClockRunning: vm.liveGame?.clockRunning == bottomSide,
+                    scoreText: broadcastScoreText(for: bottomSide, result: gameResult),
+                    isTop: false,
+                    palette: palette
+                )
+            }
+
             // Move navigation strip
             HStack(spacing: 4) {
                 navBtn("backward.end", disabled: timeline.currentIndex == 0) { vm.navigate(to: 0) }
@@ -661,7 +793,35 @@ public struct ContentView: View {
                 .padding(.leading, 4)
                 .fixedSize()
 
-                if let opening = vm.currentOpening {
+                if vm.broadcastTournament != nil, let live = vm.liveGame, !vm.isFollowingLive {
+                    Button {
+                        vm.jumpToLive()
+                    } label: {
+                        HStack(spacing: 5) {
+                            if live.live {
+                                LivePulseDot()
+                            }
+                            Text(
+                                live.live
+                                    ? (vm.unseenLiveMoves > 0 ? "Live (+\(vm.unseenLiveMoves))" : "Jump to live")
+                                    : "Back to game"
+                            )
+                            .font(ValkFont.sans(11, weight: .semibold))
+                            .lineLimit(1)
+                            .fixedSize()
+                        }
+                        .foregroundStyle(palette.success)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Color(hex: 0x2F9E5B, opacity: 0.14))
+                        .clipShape(Capsule())
+                        .overlay(
+                            Capsule().stroke(Color(hex: 0x2F9E5B, opacity: 0.45), lineWidth: 1)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.leading, 4)
+                } else if let opening = vm.currentOpening {
                     HStack(spacing: 4) {
                         Text(opening.eco)
                             .font(ValkFont.mono(10.5))

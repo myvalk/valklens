@@ -157,6 +157,21 @@ public final class ValkLensViewModel {
     public var cropSheetImage: UIImage?
     public var cropSheetSubtitle = "Drag the corners to frame the chessboard."
 
+    // Live Broadcast Follow Mode (LiveChessCloud)
+    public var broadcastTournament: BroadcastTournament?
+    public var broadcastRound: Int = 1
+    public var broadcastPairings: [BroadcastPairing] = []
+    public var broadcastBoard: Int = 1
+    public var liveGame: BroadcastGameSnapshot?
+    public var isFollowingLive: Bool = true
+    public var unseenLiveMoves: Int = 0
+    public var broadcastLoading: Bool = false
+    public var broadcastModalOpen: Bool = false
+    public var broadcastModalError: String?
+    public var lastBroadcastInput: String {
+        didSet { UserDefaults.standard.set(lastBroadcastInput, forKey: "vl_last_broadcast_url") }
+    }
+
     // Preferences
     public var themePreference: ThemePreference {
         didSet { UserDefaults.standard.set(themePreference.rawValue, forKey: "vl_theme") }
@@ -198,6 +213,9 @@ public final class ValkLensViewModel {
     public let stockfish = StockfishEngineService()
     private let recognizer = ChessTileRecognizer()
     private let soundPlayer = MoveSoundPlayer()
+    private var broadcastEtag: String?
+    private var broadcastPollTask: Task<Void, Never>?
+    private var isSceneActive = true
 
     public init() {
         let d = UserDefaults.standard
@@ -209,7 +227,12 @@ public final class ValkLensViewModel {
         self.engineDepth = d.object(forKey: "vl_depth") as? Int ?? 16
         self.infiniteAnalysis = d.object(forKey: "vl_infinite") as? Bool ?? false
         self.hashMB = d.object(forKey: "vl_hash_mb") as? Int ?? 32
+        self.lastBroadcastInput = d.string(forKey: "vl_last_broadcast_url") ?? ""
         self.recognizer.warmUp()
+    }
+
+    public var activeBroadcastPairing: BroadcastPairing? {
+        broadcastPairings.first(where: { $0.boardNumber == broadcastBoard }) ?? broadcastPairings.first
     }
 
     public var currentPosition: ChessPosition? {
@@ -282,6 +305,7 @@ public final class ValkLensViewModel {
     }
 
     public func openBoardEditor() {
+        exitBroadcast()
         let tl = GameTimeline(initialFEN: ChessPosition.startFEN)
         detectedBoards = []
         selectedBoardIndex = 0
@@ -293,6 +317,300 @@ public final class ValkLensViewModel {
         banner = nil
         syncDrafts()
         syncEngine()
+    }
+
+    // MARK: - Live Broadcast Follow Mode
+
+    public func openBroadcastSheet() {
+        broadcastModalError = nil
+        broadcastModalOpen = true
+    }
+
+    public func setSceneActive(_ active: Bool) {
+        guard isSceneActive != active else { return }
+        isSceneActive = active
+        if active {
+            restartBroadcastPollingIfNeeded(immediatePoll: true)
+        } else {
+            broadcastPollTask?.cancel()
+            broadcastPollTask = nil
+        }
+    }
+
+    public func exitBroadcast() {
+        broadcastPollTask?.cancel()
+        broadcastPollTask = nil
+        broadcastTournament = nil
+        broadcastPairings = []
+        liveGame = nil
+        broadcastEtag = nil
+        isFollowingLive = true
+        unseenLiveMoves = 0
+        broadcastLoading = false
+        broadcastModalError = nil
+    }
+
+    public func connectToBroadcast(input: String) {
+        guard let target = LiveChessCloud.parseTarget(input) else {
+            broadcastModalError = LiveBroadcastError.invalidBroadcastID.localizedDescription
+            return
+        }
+
+        broadcastPollTask?.cancel()
+        broadcastPollTask = nil
+        broadcastLoading = true
+        broadcastModalError = nil
+
+        Task {
+            do {
+                let tournament = try await LiveChessCloud.fetchTournament(broadcastID: target.id)
+                let chosenRound = target.roundNumber
+                    ?? LiveChessCloud.pickDefaultRound(tournament.rounds)
+                let pairings = try await LiveChessCloud.fetchRound(
+                    broadcastID: tournament.id,
+                    roundNumber: chosenRound
+                )
+                let defaultBoard: Int
+                if let explicitBoard = target.boardNumber,
+                   pairings.contains(where: { $0.boardNumber == explicitBoard }) {
+                    defaultBoard = explicitBoard
+                } else {
+                    defaultBoard = pairings.first(where: { $0.live })?.boardNumber
+                        ?? pairings.first?.boardNumber
+                        ?? 1
+                }
+
+                let pollResult = try await LiveChessCloud.pollGame(
+                    broadcastID: tournament.id,
+                    roundNumber: chosenRound,
+                    boardNumber: defaultBoard
+                )
+
+                broadcastTournament = tournament
+                broadcastRound = chosenRound
+                broadcastPairings = pairings
+                broadcastBoard = defaultBoard
+                lastBroadcastInput = "https://view.livechesscloud.com/#\(tournament.id)"
+                detectedBoards = []
+                selectedBoardIndex = 0
+                lowConfidenceSquares = []
+                lastSourceImage = nil
+                editMode = false
+                orientation = .white
+                banner = nil
+                broadcastModalOpen = false
+                broadcastModalError = nil
+                isFollowingLive = true
+                unseenLiveMoves = 0
+
+                if let snap = pollResult.snapshot {
+                    applyInitialLiveSnapshot(snap)
+                } else {
+                    liveGame = nil
+                    broadcastEtag = nil
+                    timeline = GameTimeline(initialFEN: ChessPosition.startFEN)
+                    scannedBaseFEN = ChessPosition.startFEN
+                    syncDrafts()
+                    syncEngine()
+                }
+                broadcastLoading = false
+                restartBroadcastPollingIfNeeded(immediatePoll: false)
+            } catch {
+                broadcastLoading = false
+                broadcastModalError = error.localizedDescription
+            }
+        }
+    }
+
+    public func selectBroadcastRound(_ roundNumber: Int) {
+        guard let tournament = broadcastTournament, roundNumber != broadcastRound else { return }
+        broadcastPollTask?.cancel()
+        broadcastPollTask = nil
+        broadcastLoading = true
+        banner = nil
+
+        Task {
+            do {
+                let pairings = try await LiveChessCloud.fetchRound(
+                    broadcastID: tournament.id,
+                    roundNumber: roundNumber
+                )
+                let nextBoard = pairings.first(where: { $0.live })?.boardNumber
+                    ?? pairings.first?.boardNumber
+                    ?? 1
+                let pollResult = try await LiveChessCloud.pollGame(
+                    broadcastID: tournament.id,
+                    roundNumber: roundNumber,
+                    boardNumber: nextBoard
+                )
+
+                broadcastRound = roundNumber
+                broadcastPairings = pairings
+                broadcastBoard = nextBoard
+                editMode = false
+                isFollowingLive = true
+                unseenLiveMoves = 0
+
+                if let snap = pollResult.snapshot {
+                    applyInitialLiveSnapshot(snap)
+                }
+                broadcastLoading = false
+                restartBroadcastPollingIfNeeded(immediatePoll: false)
+            } catch {
+                broadcastLoading = false
+                banner = ScanBanner(
+                    kind: .error,
+                    text: error.localizedDescription,
+                    monoDetail: nil,
+                    showEditAction: false,
+                    showCropAction: false
+                )
+            }
+        }
+    }
+
+    public func selectBroadcastBoard(_ boardNumber: Int) {
+        guard let tournament = broadcastTournament, boardNumber != broadcastBoard else { return }
+        broadcastPollTask?.cancel()
+        broadcastPollTask = nil
+        broadcastLoading = true
+        banner = nil
+
+        Task {
+            do {
+                let pollResult = try await LiveChessCloud.pollGame(
+                    broadcastID: tournament.id,
+                    roundNumber: broadcastRound,
+                    boardNumber: boardNumber
+                )
+
+                broadcastBoard = boardNumber
+                editMode = false
+                isFollowingLive = true
+                unseenLiveMoves = 0
+
+                if let snap = pollResult.snapshot {
+                    applyInitialLiveSnapshot(snap)
+                }
+                broadcastLoading = false
+                restartBroadcastPollingIfNeeded(immediatePoll: false)
+            } catch {
+                broadcastLoading = false
+                banner = ScanBanner(
+                    kind: .error,
+                    text: error.localizedDescription,
+                    monoDetail: nil,
+                    showEditAction: false,
+                    showCropAction: false
+                )
+            }
+        }
+    }
+
+    public func jumpToLive() {
+        guard let snap = liveGame else { return }
+        editMode = false
+        isFollowingLive = true
+        unseenLiveMoves = 0
+        timeline = snap.timeline
+        syncDrafts()
+        syncEngine()
+    }
+
+    private func applyInitialLiveSnapshot(_ snap: BroadcastGameSnapshot) {
+        liveGame = snap
+        broadcastEtag = snap.etag
+        timeline = snap.timeline
+        scannedBaseFEN = ChessPosition.startFEN
+        syncDrafts()
+        if autoRunEngine {
+            engineEnabled = true
+        }
+        syncEngine()
+    }
+
+    private func restartBroadcastPollingIfNeeded(immediatePoll: Bool) {
+        broadcastPollTask?.cancel()
+        broadcastPollTask = nil
+
+        guard isSceneActive,
+              let tournament = broadcastTournament,
+              liveGame?.live == true else {
+            return
+        }
+
+        let tournamentID = tournament.id
+        let round = broadcastRound
+        let board = broadcastBoard
+
+        broadcastPollTask = Task { [weak self] in
+            if !immediatePoll {
+                try? await Task.sleep(for: .seconds(3.5))
+            }
+            while !Task.isCancelled {
+                guard let self else { return }
+                guard self.isSceneActive,
+                      self.broadcastTournament?.id == tournamentID,
+                      self.broadcastRound == round,
+                      self.broadcastBoard == board,
+                      self.liveGame?.live == true else {
+                    return
+                }
+
+                do {
+                    let res = try await LiveChessCloud.pollGame(
+                        broadcastID: tournamentID,
+                        roundNumber: round,
+                        boardNumber: board,
+                        etag: self.broadcastEtag
+                    )
+                    if Task.isCancelled { return }
+                    guard self.broadcastTournament?.id == tournamentID,
+                          self.broadcastRound == round,
+                          self.broadcastBoard == board else {
+                        return
+                    }
+
+                    if !res.notModified, let snap = res.snapshot {
+                        let prevMoves = self.liveGame?.moveCount ?? 0
+                        let delta = max(0, snap.moveCount - prevMoves)
+                        self.liveGame = snap
+                        self.broadcastEtag = snap.etag
+
+                        // Keep the pairing row's live/result status fresh
+                        if let idx = self.broadcastPairings.firstIndex(where: { $0.boardNumber == board }) {
+                            let existing = self.broadcastPairings[idx]
+                            self.broadcastPairings[idx] = BroadcastPairing(
+                                boardNumber: existing.boardNumber,
+                                white: existing.white,
+                                black: existing.black,
+                                result: snap.result ?? existing.result,
+                                live: snap.live
+                            )
+                        }
+
+                        if self.isFollowingLive && !self.editMode {
+                            self.timeline = snap.timeline
+                            if delta > 0 && self.moveSounds {
+                                self.soundPlayer.play(.from(san: snap.timeline.moves.last?.san))
+                            }
+                            self.syncDrafts()
+                            self.syncEngine()
+                        } else if delta > 0 {
+                            self.unseenLiveMoves += delta
+                        }
+
+                        if !snap.live {
+                            return
+                        }
+                    }
+                } catch {
+                    // Transient network hiccup — retry on next poll tick
+                }
+
+                try? await Task.sleep(for: .seconds(3.5))
+            }
+        }
     }
 
     public func handlePhotoSelection(_ item: PhotosPickerItem?) {
@@ -333,7 +651,12 @@ public final class ValkLensViewModel {
                 await scanImage(img, preCropped: false, offerCropOnMiss: true)
             }
         } else if let str = UIPasteboard.general.string,
+                  str.lowercased().contains("livechesscloud.com"),
+                  LiveChessCloud.parseTarget(str) != nil {
+            connectToBroadcast(input: str)
+        } else if let str = UIPasteboard.general.string,
                   let parsed = ChessPosition.parse(fen: str) {
+            exitBroadcast()
             lowConfidenceSquares = []
             timeline = GameTimeline(initialFEN: parsed.fen)
             scannedBaseFEN = parsed.fen
@@ -350,7 +673,7 @@ public final class ValkLensViewModel {
         } else {
             banner = ScanBanner(
                 kind: .warn,
-                text: "No chessboard image or FEN found on clipboard.",
+                text: "No chessboard image, FEN, or broadcast URL found on clipboard.",
                 monoDetail: nil,
                 showEditAction: false,
                 showCropAction: false
@@ -437,6 +760,7 @@ public final class ValkLensViewModel {
     }
 
     private func applyScanOutput(_ result: BoardRecognitionOutput) {
+        exitBroadcast()
         timeline = GameTimeline(initialFEN: result.fen)
         scannedBaseFEN = result.fen
         orientation = result.orientation
@@ -493,6 +817,9 @@ public final class ValkLensViewModel {
 
     public func playMove(from: Square, to: Square, promotion: PieceRole? = nil) {
         guard let tl = timeline, let next = tl.playing(from: from, to: to, promotion: promotion) else { return }
+        if broadcastTournament != nil {
+            isFollowingLive = false
+        }
         lowConfidenceSquares = []
         timeline = next
         if moveSounds {
@@ -510,6 +837,9 @@ public final class ValkLensViewModel {
         guard let tl = timeline, let next = tl.playingUCISequence(uciMoves) else {
             return
         }
+        if broadcastTournament != nil {
+            isFollowingLive = false
+        }
         lowConfidenceSquares = []
         timeline = next
         if moveSounds {
@@ -520,6 +850,9 @@ public final class ValkLensViewModel {
     }
 
     public func applyEditedPosition(_ pos: ChessPosition) {
+        if broadcastTournament != nil {
+            isFollowingLive = false
+        }
         lowConfidenceSquares = []
         timeline = GameTimeline(initialFEN: pos.fen)
         syncDrafts()
@@ -533,6 +866,14 @@ public final class ValkLensViewModel {
         let steppingForward = clamped > tl.currentIndex
         tl.currentIndex = clamped
         timeline = tl
+        if broadcastTournament != nil, let live = liveGame {
+            if clamped == live.moveCount && tl.moves == live.timeline.moves {
+                isFollowingLive = true
+                unseenLiveMoves = 0
+            } else {
+                isFollowingLive = false
+            }
+        }
         if moveSounds {
             if steppingForward && clamped > 0 {
                 soundPlayer.play(.from(san: tl.moves[clamped - 1].san))
@@ -545,6 +886,9 @@ public final class ValkLensViewModel {
     }
 
     public func resetToScanned() {
+        if broadcastTournament != nil {
+            isFollowingLive = false
+        }
         let base = scannedBaseFEN ?? ChessPosition.startFEN
         timeline = GameTimeline(initialFEN: base)
         editMode = false
@@ -557,6 +901,7 @@ public final class ValkLensViewModel {
             ioError = "Invalid FEN string."
             return
         }
+        exitBroadcast()
         ioError = nil
         banner = nil
         detectedBoards = []
@@ -572,6 +917,7 @@ public final class ValkLensViewModel {
             ioError = "Could not parse PGN."
             return
         }
+        exitBroadcast()
         ioError = nil
         banner = nil
         detectedBoards = []

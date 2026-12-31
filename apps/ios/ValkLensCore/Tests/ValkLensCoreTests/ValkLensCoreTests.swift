@@ -249,4 +249,63 @@ final class ValkLensCoreTests: XCTestCase {
             )
         )
     }
+
+    func testLiveChessCloudParsersAndGameReplay() throws {
+        XCTAssertEqual(
+            LiveChessCloud.parseID("https://view.livechesscloud.com/#F5BF832B-B332-4044-873E-5A41B043128F"),
+            "f5bf832b-b332-4044-873e-5a41b043128f"
+        )
+        XCTAssertNil(LiveChessCloud.parseID("not-a-broadcast"))
+
+        let target = try XCTUnwrap(
+            LiveChessCloud.parseTarget("https://1.pool.livechesscloud.com/get/f5bf832b-b332-4044-873e-5a41b043128f/round-4/game-3.json?poll")
+        )
+        XCTAssertEqual(target.id, "f5bf832b-b332-4044-873e-5a41b043128f")
+        XCTAssertEqual(target.roundNumber, 4)
+        XCTAssertEqual(target.boardNumber, 3)
+
+        XCTAssertEqual(
+            LiveChessCloud.parseMoveToken("d4 3300+3"),
+            ParsedLiveMoveToken(san: "d4", remainingSec: 3300, spentSec: 3)
+        )
+        XCTAssertEqual(
+            LiveChessCloud.parseMoveToken("Rb6 +148"),
+            ParsedLiveMoveToken(san: "Rb6", remainingSec: nil, spentSec: 148)
+        )
+        XCTAssertEqual(
+            LiveChessCloud.parseMoveToken("0-0-0 905+12"),
+            ParsedLiveMoveToken(san: "O-O-O", remainingSec: 905, spentSec: 12)
+        )
+        XCTAssertEqual(LiveChessCloud.formatClockSeconds(944), "15:44")
+        XCTAssertEqual(LiveChessCloud.formatClockSeconds(3661), "1:01:01")
+        XCTAssertEqual(LiveChessCloud.normalizeResult("DRAW"), "½-½")
+        XCTAssertEqual(LiveChessCloud.normalizeResult("WHITEWIN"), "1-0")
+        XCTAssertNil(LiveChessCloud.normalizeResult("ONGOING"))
+
+        XCTAssertEqual(
+            LiveChessCloud.pickDefaultRound([
+                BroadcastRoundSummary(roundNumber: 1, gameCount: 7, liveCount: 0),
+                BroadcastRoundSummary(roundNumber: 2, gameCount: 7, liveCount: 2),
+                BroadcastRoundSummary(roundNumber: 3, gameCount: 0, liveCount: 0),
+            ]),
+            2
+        )
+
+        let json = """
+        {
+          "live": true,
+          "result": "ONGOING",
+          "moves": ["d4 3300+3", "Nf6 3290+10", "c4 3280+15", "e6 +20"]
+        }
+        """.data(using: .utf8)!
+        let snap = try LiveChessCloud.parseGameJSON(json, etag: "\"v1\"")
+        XCTAssertTrue(snap.live)
+        XCTAssertNil(snap.result)
+        XCTAssertEqual(snap.moveCount, 4)
+        XCTAssertEqual(snap.timeline.moves.map(\.san), ["d4", "Nf6", "c4", "e6"])
+        XCTAssertEqual(snap.whiteClockSec, 3280)
+        XCTAssertEqual(snap.blackClockSec, 3290)
+        XCTAssertEqual(snap.clockRunning, .white)
+        XCTAssertEqual(snap.etag, "\"v1\"")
+    }
 }
