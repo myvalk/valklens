@@ -7,15 +7,23 @@ public enum BoardEditorTool: Equatable {
     case piece(BoardPiece)
 }
 
+private struct PendingPromotion: Equatable {
+    let from: Square
+    let to: Square
+    let color: SideColor
+}
+
 public struct ChessboardView: View {
     public let position: ChessPosition
     public let orientation: SideColor
     public let lastMove: (Square, Square)?
+    public let lowConfidenceSquares: Set<Square>
     public let editMode: Bool
     public let showArrows: Bool
+    public let threatMode: Bool
     public let engineLines: [EngineLine]
     public let palette: ValkPalette
-    public let onPlayMove: (Square, Square) -> Void
+    public let onPlayMove: (Square, Square, PieceRole?) -> Void
     public let onEditPosition: (ChessPosition) -> Void
 
     @State private var selectedSquare: Square?
@@ -23,25 +31,31 @@ public struct ChessboardView: View {
     @State private var dragOrigin: Square?
     @State private var dragLocation: CGPoint?
     @State private var isDragging = false
+    @State private var pendingPromotion: PendingPromotion?
 
     private let paletteRoles: [PieceRole] = [.king, .queen, .rook, .bishop, .knight, .pawn]
+    private let promotionRoles: [PieceRole] = [.queen, .rook, .bishop, .knight]
 
     public init(
         position: ChessPosition,
         orientation: SideColor,
         lastMove: (Square, Square)?,
+        lowConfidenceSquares: Set<Square> = [],
         editMode: Bool,
         showArrows: Bool,
+        threatMode: Bool = false,
         engineLines: [EngineLine],
         palette: ValkPalette,
-        onPlayMove: @escaping (Square, Square) -> Void,
+        onPlayMove: @escaping (Square, Square, PieceRole?) -> Void,
         onEditPosition: @escaping (ChessPosition) -> Void
     ) {
         self.position = position
         self.orientation = orientation
         self.lastMove = lastMove
+        self.lowConfidenceSquares = lowConfidenceSquares
         self.editMode = editMode
         self.showArrows = showArrows
+        self.threatMode = threatMode
         self.engineLines = engineLines
         self.palette = palette
         self.onPlayMove = onPlayMove
@@ -89,6 +103,11 @@ public struct ChessboardView: View {
                             .shadow(color: .black.opacity(0.32), radius: 5, y: 3)
                             .allowsHitTesting(false)
                     }
+
+                    // Inline Pawn Promotion Picker (Q / R / B / N)
+                    if let promo = pendingPromotion {
+                        promotionOverlay(promo: promo, boardSize: boardSize, sqSize: sqSize)
+                    }
                 }
                 .frame(width: boardSize, height: boardSize)
                 .clipShape(RoundedRectangle(cornerRadius: 4))
@@ -100,14 +119,22 @@ public struct ChessboardView: View {
                 .gesture(
                     DragGesture(minimumDistance: 0, coordinateSpace: .local)
                         .onChanged { value in
+                            guard pendingPromotion == nil else { return }
                             handleGestureChange(value: value, boardSize: boardSize)
                         }
                         .onEnded { value in
+                            guard pendingPromotion == nil else { return }
                             handleGestureEnd(value: value, boardSize: boardSize)
                         }
                 )
             }
             .aspectRatio(1, contentMode: .fit)
+            .onChange(of: position.fen) { _, _ in
+                pendingPromotion = nil
+            }
+            .onChange(of: editMode) { _, _ in
+                pendingPromotion = nil
+            }
 
             if editMode {
                 editorPalette
@@ -120,6 +147,8 @@ public struct ChessboardView: View {
         let isLight = sq.isLight
         let isLast = lastMove.map { $0.0 == sq || $0.1 == sq } ?? false
         let isSel = !editMode && selectedSquare == sq
+        let isCheck = !editMode && position.checkedKingSquare == sq
+        let isLowConf = !editMode && lowConfidenceSquares.contains(sq)
         let isDest = activeDestinations.contains(sq)
         let piece = position[sq]
         let isGhosted = isDragging && dragOrigin == sq
@@ -129,6 +158,18 @@ public struct ChessboardView: View {
 
             if isLast {
                 Color(red: 155/255, green: 199/255, blue: 0/255, opacity: 0.41)
+            }
+            if isCheck {
+                RadialGradient(
+                    gradient: Gradient(colors: [
+                        Color(red: 235/255, green: 30/255, blue: 30/255, opacity: 0.85),
+                        Color(red: 200/255, green: 15/255, blue: 15/255, opacity: 0.45),
+                        Color(red: 169/255, green: 0/255, blue: 0/255, opacity: 0.0),
+                    ]),
+                    center: .center,
+                    startRadius: 0,
+                    endRadius: size * 0.56
+                )
             }
             if isSel {
                 Color(red: 20/255, green: 85/255, blue: 30/255, opacity: 0.50)
@@ -169,8 +210,66 @@ public struct ChessboardView: View {
                     .padding(size * 0.02)
                     .opacity(isGhosted ? 0.28 : 1.0)
             }
+
+            if isLowConf {
+                Rectangle()
+                    .fill(Color(hex: 0xD97706, opacity: 0.20))
+                    .overlay(
+                        Rectangle()
+                            .strokeBorder(Color(hex: 0xD97706), lineWidth: 2.5)
+                    )
+                    .allowsHitTesting(false)
+            }
         }
         .frame(width: size, height: size)
+    }
+
+    @ViewBuilder
+    private func promotionOverlay(promo: PendingPromotion, boardSize: CGFloat, sqSize: CGFloat) -> some View {
+        let col = orientation == .white ? promo.to.file : 7 - promo.to.file
+        let anchorTop = (promo.color == .white && orientation == .white) ||
+                        (promo.color == .black && orientation == .black)
+        let roles = anchorTop ? promotionRoles : promotionRoles.reversed()
+        let colHeight = sqSize * 4
+        let originY: CGFloat = anchorTop ? 0 : (boardSize - colHeight)
+
+        ZStack(alignment: .topLeading) {
+            Color.black.opacity(0.36)
+                .frame(width: boardSize, height: boardSize)
+                .onTapGesture {
+                    pendingPromotion = nil
+                }
+
+            VStack(spacing: 0) {
+                ForEach(Array(roles.enumerated()), id: \.element) { idx, role in
+                    Button {
+                        pendingPromotion = nil
+                        onPlayMove(promo.from, promo.to, role)
+                    } label: {
+                        ChessPieceView(piece: BoardPiece(color: promo.color, role: role))
+                            .padding(sqSize * 0.08)
+                            .frame(width: sqSize, height: sqSize)
+                            .background(palette.surfaceLowest)
+                            .overlay(alignment: .top) {
+                                if idx > 0 {
+                                    Rectangle().fill(palette.outlineVariant).frame(height: 1)
+                                }
+                            }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Promote to \(role.rawValue)")
+                }
+            }
+            .frame(width: sqSize, height: colHeight)
+            .clipShape(RoundedRectangle(cornerRadius: 6))
+            .overlay(
+                RoundedRectangle(cornerRadius: 6)
+                    .stroke(palette.tertiary, lineWidth: 1.5)
+            )
+            .shadow(color: .black.opacity(0.36), radius: 10, y: 4)
+            .offset(x: CGFloat(col) * sqSize, y: originY)
+        }
+        .frame(width: boardSize, height: boardSize)
     }
 
     private func lineWinProbabilityForMover(_ line: EngineLine, turn: SideColor) -> Double {
@@ -189,9 +288,10 @@ public struct ChessboardView: View {
             let lines = Array(engineLines.prefix(5))
             guard !lines.isEmpty else { return }
 
-            let probs = lines.map { lineWinProbabilityForMover($0, turn: position.turn) }
+            let evalTurn = threatMode ? position.turn.opposite : position.turn
+            let probs = lines.map { lineWinProbabilityForMover($0, turn: evalTurn) }
             let bestProb = probs.max() ?? 0.5
-            let bronze = Color(hex: 0x8B5E34)
+            let arrowColor = threatMode ? Color(hex: 0xC93838) : Color(hex: 0x8B5E34)
 
             struct StyledArrow {
                 let from: CGPoint
@@ -229,7 +329,7 @@ public struct ChessboardView: View {
                     in: &context,
                     from: arrow.from,
                     to: arrow.to,
-                    color: bronze,
+                    color: arrowColor,
                     opacity: arrow.opacity,
                     strokeWidth: arrow.strokeWidth
                 )
@@ -465,20 +565,28 @@ public struct ChessboardView: View {
         // Play Mode
         if wasDragging, let origin, let targetSq, targetSq != origin {
             if position.legalDestinations(from: origin).contains(targetSq) {
-                onPlayMove(origin, targetSq)
                 selectedSquare = nil
+                attemptMove(from: origin, to: targetSq)
             }
             return
         }
 
         guard let tapped = pointToSquare(value.startLocation, boardSize: boardSize) else { return }
         if let sel = selectedSquare, sel != tapped, position.legalDestinations(from: sel).contains(tapped) {
-            onPlayMove(sel, tapped)
             selectedSquare = nil
+            attemptMove(from: sel, to: tapped)
         } else if let p = position[tapped], p.color == position.turn {
             selectedSquare = (selectedSquare == tapped) ? nil : tapped
         } else {
             selectedSquare = nil
+        }
+    }
+
+    private func attemptMove(from: Square, to: Square) {
+        if position.isPromotionMove(from: from, to: to) {
+            pendingPromotion = PendingPromotion(from: from, to: to, color: position.turn)
+        } else {
+            onPlayMove(from, to, nil)
         }
     }
 }

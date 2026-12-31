@@ -5,15 +5,21 @@ import {
   fenToPieceMap,
   getChessComAnalysisUrl,
   getCurrentFen,
+  getInCheckColor,
   getLegalUciMoves,
   getLichessAnalysisUrl,
+  getThreatFen,
   hasBothKings,
   inferCastlingRights,
   inferTurnFromLastMove,
+  isPromotionMove,
   loadTimelineFromPgn,
+  lookupOpening,
+  lookupOpeningForTimeline,
   normalizeFen,
   pieceMapToFen,
   playMoveOnTimeline,
+  playUciSequenceOnTimeline,
   resolveCheckTurn,
   rotateFen180,
   setFenTurn,
@@ -114,6 +120,37 @@ describe('@valklens/core PGN & timeline', () => {
     expect(resolved).toBe('8/3R2k1/4p1p1/4P1b1/1P3r1P/7K/8/8 b - - 0 1');
     expect(validatePositionForEngine(resolved)).toBeNull();
     expect(validatePositionForEngine('4k3/8/8/8/8/8/8/P3K3 w - - 0 1')).toContain('pawns');
+  });
+
+  it('detects check color, promotion moves, and plays multi-move UCI sequences', () => {
+    expect(getInCheckColor(START_FEN)).toBe(false);
+    expect(getInCheckColor('6R1/8/p3K1kp/8/6p1/P7/7P/8 b - - 0 1')).toBe('black');
+    expect(getInCheckColor('4k3/8/8/8/8/8/4r3/4K3 w - - 0 1')).toBe('white');
+
+    const promoFen = '3r4/4P3/8/8/8/8/8/4K2k w - - 0 1';
+    expect(isPromotionMove(promoFen, 'e7', 'e8')).toBe(true);
+    expect(isPromotionMove(promoFen, 'e7', 'd8')).toBe(true);
+    expect(isPromotionMove(promoFen, 'e1', 'e2')).toBe(false);
+
+    const tl = createTimelineFromFen(START_FEN);
+    const jumped = playUciSequenceOnTimeline(tl, ['e2e4', 'e7e5', 'g1f3']);
+    expect(jumped?.moves.map((m) => m.san)).toEqual(['e4', 'e5', 'Nf3']);
+    expect(jumped?.currentIndex).toBe(3);
+  });
+
+  it('looks up offline ECO openings by FEN and timeline and computes null-move threat FEN', () => {
+    // Sicilian Najdorf scanned directly without move history
+    const najdorfFen = 'rnbqkb1r/1p2pppp/p2p1n2/8/3NP3/2N5/PPP2PPP/R1BQKB1R w KQkq - 0 6';
+    expect(lookupOpening(najdorfFen)).toEqual({ eco: 'B90', name: 'Sicilian: Najdorf' });
+
+    // Timeline retains last matched opening after leaving book
+    const tl = createTimelineFromFen(START_FEN);
+    const played = playUciSequenceOnTimeline(tl, ['e2e4', 'c7c5', 'g1f3', 'd7d6', 'd2d4', 'c5d4', 'f3d4', 'g8f6', 'b1c3', 'a7a6', 'h2h3'])!;
+    expect(lookupOpeningForTimeline(played)).toEqual({ eco: 'B90', name: 'Sicilian: Najdorf' });
+
+    // Threat FEN flips side-to-move when not in check, and returns null when in check
+    expect(getThreatFen(START_FEN)).toBe('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR b KQkq - 0 1');
+    expect(getThreatFen('6R1/8/p3K1kp/8/6p1/P7/7P/8 b - - 0 1')).toBeNull();
   });
 });
 

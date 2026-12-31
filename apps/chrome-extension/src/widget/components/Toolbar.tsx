@@ -245,6 +245,39 @@ export function Toolbar({
               onChange={(e) => onUpdateSettings({ autoRunEngine: e.target.checked })}
             />
           </label>
+
+          <label className="vl-setting-row">
+            <span>Move sounds</span>
+            <input
+              type="checkbox"
+              checked={settings.moveSounds}
+              onChange={(e) => onUpdateSettings({ moveSounds: e.target.checked })}
+            />
+          </label>
+
+          <div className="vl-shortcuts-section">
+            <div className="vl-shortcuts-heading">Keyboard shortcuts</div>
+            <div className="vl-shortcuts-grid">
+              <span>Open panel</span>
+              <kbd className="vl-kbd">Alt+Shift+V</kbd>
+              <span>Toggle engine</span>
+              <kbd className="vl-kbd">Space</kbd>
+              <span>Opponent threat</span>
+              <kbd className="vl-kbd">T</kbd>
+              <span>Flip / Edit</span>
+              <span>
+                <kbd className="vl-kbd">F</kbd> / <kbd className="vl-kbd">E</kbd>
+              </span>
+              <span>Copy FEN / Reset</span>
+              <span>
+                <kbd className="vl-kbd">C</kbd> / <kbd className="vl-kbd">R</kbd>
+              </span>
+              <span>Step moves</span>
+              <span>
+                <kbd className="vl-kbd">←</kbd> <kbd className="vl-kbd">→</kbd>
+              </span>
+            </div>
+          </div>
         </div>
       )}
     </div>

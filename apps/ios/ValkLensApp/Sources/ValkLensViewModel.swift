@@ -1,9 +1,120 @@
+import AVFoundation
 import Foundation
 import Observation
 import PhotosUI
 import SwiftUI
 import UIKit
 import ValkLensCore
+
+public enum MoveSoundKind {
+    case move
+    case capture
+    case check
+
+    static func from(san: String?) -> MoveSoundKind {
+        guard let san else { return .move }
+        if san.contains("+") || san.contains("#") { return .check }
+        if san.contains("x") { return .capture }
+        return .move
+    }
+}
+
+/// Offline synthesized wood-piece click player using AVAudioPlayer (.ambient respects mute switch).
+@MainActor
+final class MoveSoundPlayer {
+    private var players: [MoveSoundKind: AVAudioPlayer] = [:]
+    private var configuredSession = false
+
+    func play(_ kind: MoveSoundKind) {
+        if !configuredSession {
+            configuredSession = true
+            try? AVAudioSession.sharedInstance().setCategory(.ambient, options: [.mixWithOthers])
+        }
+        let player: AVAudioPlayer
+        if let existing = players[kind] {
+            player = existing
+        } else {
+            let wav = Self.makeWav(for: kind)
+            guard let created = try? AVAudioPlayer(data: wav) else { return }
+            created.volume = 0.85
+            created.prepareToPlay()
+            players[kind] = created
+            player = created
+        }
+        player.currentTime = 0
+        player.play()
+    }
+
+    private static func makeWav(for kind: MoveSoundKind) -> Data {
+        let sampleRate = 44_100
+        let duration: Double = kind == .check ? 0.15 : 0.095
+        let count = Int(Double(sampleRate) * duration)
+        var samples = [Float](repeating: 0, count: count)
+
+        func addWoodTap(startSec: Double, startFreq: Double, peak: Float, durSec: Double) {
+            let startIdx = Int(startSec * Double(sampleRate))
+            let len = Int(durSec * Double(sampleRate))
+            let endFreq = max(55.0, startFreq * 0.42)
+            var phase = 0.0
+            for i in 0..<len {
+                let idx = startIdx + i
+                guard idx >= 0 && idx < count else { continue }
+                let t = Double(i) / Double(sampleRate)
+                let progress = t / durSec
+                let freq = startFreq * pow(endFreq / startFreq, progress)
+                phase += (2.0 * .pi * freq) / Double(sampleRate)
+                // Triangle wave
+                let norm = (phase / (2.0 * .pi)).truncatingRemainder(dividingBy: 1.0)
+                let tri = Float(4.0 * abs(norm - 0.5) - 1.0)
+                let env: Float
+                if t < 0.004 {
+                    env = Float(t / 0.004)
+                } else {
+                    env = Float(exp(-7.5 * (t - 0.004) / durSec))
+                }
+                samples[idx] += tri * peak * env
+            }
+        }
+
+        switch kind {
+        case .move:
+            addWoodTap(startSec: 0.0, startFreq: 260, peak: 0.24, durSec: 0.055)
+        case .capture:
+            addWoodTap(startSec: 0.0, startFreq: 210, peak: 0.28, durSec: 0.05)
+            addWoodTap(startSec: 0.032, startFreq: 340, peak: 0.20, durSec: 0.05)
+        case .check:
+            addWoodTap(startSec: 0.0, startFreq: 280, peak: 0.25, durSec: 0.055)
+            addWoodTap(startSec: 0.045, startFreq: 580, peak: 0.17, durSec: 0.09)
+        }
+
+        var pcm = Data(capacity: 44 + count * 2)
+        let dataSize = UInt32(count * 2)
+        let chunkSize = UInt32(36 + dataSize)
+        func appendLE<T: FixedWidthInteger>(_ v: T) {
+            var le = v.littleEndian
+            withUnsafeBytes(of: &le) { pcm.append(contentsOf: $0) }
+        }
+        pcm.append(contentsOf: "RIFF".utf8)
+        appendLE(chunkSize)
+        pcm.append(contentsOf: "WAVE".utf8)
+        pcm.append(contentsOf: "fmt ".utf8)
+        appendLE(UInt32(16))
+        appendLE(UInt16(1)) // PCM
+        appendLE(UInt16(1)) // Mono
+        appendLE(UInt32(sampleRate))
+        appendLE(UInt32(sampleRate * 2))
+        appendLE(UInt16(2))
+        appendLE(UInt16(16))
+        pcm.append(contentsOf: "data".utf8)
+        appendLE(dataSize)
+
+        for s in samples {
+            let clamped = max(-1.0, min(1.0, s))
+            appendLE(Int16(clamped * 32_767))
+        }
+        return pcm
+    }
+}
 
 public struct ScanBanner: Equatable {
     public enum Kind { case info, warn, error }
@@ -27,12 +138,15 @@ public final class ValkLensViewModel {
     public var scannedBaseFEN: String?
     public var detectedBoards: [DetectedBoardItem] = []
     public var selectedBoardIndex: Int = 0
+    public var lowConfidenceSquares: Set<Square> = []
     public var orientation: SideColor = .white
     public var preferredTurn: SideColor = .white
     public var editMode = false
     public var isScanning = false
     public var engineEnabled = false
+    public var threatMode = false
     public var copiedFEN = false
+    public var copiedPGN = false
     public var banner: ScanBanner?
 
     public var fenDraft = ""
@@ -52,6 +166,9 @@ public final class ValkLensViewModel {
     }
     public var showBestMoveArrows: Bool {
         didSet { UserDefaults.standard.set(showBestMoveArrows, forKey: "vl_arrows") }
+    }
+    public var moveSounds: Bool {
+        didSet { UserDefaults.standard.set(moveSounds, forKey: "vl_move_sounds") }
     }
     public var multiPV: Int {
         didSet {
@@ -80,12 +197,14 @@ public final class ValkLensViewModel {
 
     public let stockfish = StockfishEngineService()
     private let recognizer = ChessTileRecognizer()
+    private let soundPlayer = MoveSoundPlayer()
 
     public init() {
         let d = UserDefaults.standard
         self.themePreference = ThemePreference(rawValue: d.string(forKey: "vl_theme") ?? "") ?? .system
         self.autoRunEngine = d.object(forKey: "vl_auto_engine") as? Bool ?? false
         self.showBestMoveArrows = d.object(forKey: "vl_arrows") as? Bool ?? true
+        self.moveSounds = d.object(forKey: "vl_move_sounds") as? Bool ?? false
         self.multiPV = d.object(forKey: "vl_multipv") as? Int ?? 2
         self.engineDepth = d.object(forKey: "vl_depth") as? Int ?? 16
         self.infiniteAnalysis = d.object(forKey: "vl_infinite") as? Bool ?? false
@@ -105,6 +224,26 @@ public final class ValkLensViewModel {
         currentPosition?.turn ?? preferredTurn
     }
 
+    public var currentOpening: OpeningInfo? {
+        timeline.flatMap { ECOOpenings.lookup(timeline: $0) }
+    }
+
+    public var threatFEN: String? {
+        currentPosition?.threatPosition?.fen
+    }
+
+    public var threatAvailable: Bool {
+        threatFEN != nil
+    }
+
+    public var activeThreatMode: Bool {
+        engineEnabled && threatMode && threatAvailable
+    }
+
+    public var engineTargetFEN: String? {
+        activeThreatMode ? threatFEN : currentFEN
+    }
+
     public func syncEngine() {
         stockfish.configure(
             multiPV: multiPV,
@@ -112,8 +251,14 @@ public final class ValkLensViewModel {
             infinite: infiniteAnalysis,
             hashMB: hashMB
         )
-        if engineEnabled, let fen = currentFEN, !editMode {
-            stockfish.analyze(fen: fen)
+        if engineEnabled, !editMode {
+            if threatMode && threatFEN == nil {
+                stockfish.stop()
+            } else if let fen = engineTargetFEN {
+                stockfish.analyze(fen: fen)
+            } else {
+                stockfish.stop()
+            }
         } else {
             stockfish.stop()
         }
@@ -121,7 +266,18 @@ public final class ValkLensViewModel {
 
     public func setEngineEnabled(_ next: Bool) {
         if next && editMode { editMode = false }
+        if !next { threatMode = false }
         engineEnabled = next
+        syncEngine()
+    }
+
+    public func toggleThreatMode() {
+        let next = !threatMode
+        if next {
+            if editMode { editMode = false }
+            if !engineEnabled { engineEnabled = true }
+        }
+        threatMode = next
         syncEngine()
     }
 
@@ -129,6 +285,7 @@ public final class ValkLensViewModel {
         let tl = GameTimeline(initialFEN: ChessPosition.startFEN)
         detectedBoards = []
         selectedBoardIndex = 0
+        lowConfidenceSquares = []
         timeline = tl
         scannedBaseFEN = ChessPosition.startFEN
         orientation = .white
@@ -177,6 +334,7 @@ public final class ValkLensViewModel {
             }
         } else if let str = UIPasteboard.general.string,
                   let parsed = ChessPosition.parse(fen: str) {
+            lowConfidenceSquares = []
             timeline = GameTimeline(initialFEN: parsed.fen)
             scannedBaseFEN = parsed.fen
             editMode = false
@@ -286,6 +444,7 @@ public final class ValkLensViewModel {
         syncDrafts()
 
         if !result.plausible || !result.reliable {
+            lowConfidenceSquares = Set(result.lowConfidenceSquares)
             let confPct = Int(round(result.confidence * 100))
             banner = ScanBanner(
                 kind: .warn,
@@ -295,6 +454,7 @@ public final class ValkLensViewModel {
                 showCropAction: lastSourceImage != nil
             )
         } else {
+            lowConfidenceSquares = []
             banner = nil
         }
 
@@ -331,25 +491,36 @@ public final class ValkLensViewModel {
         syncEngine()
     }
 
-    public func playMove(from: Square, to: Square) {
-        guard let tl = timeline, let next = tl.playing(from: from, to: to) else { return }
+    public func playMove(from: Square, to: Square, promotion: PieceRole? = nil) {
+        guard let tl = timeline, let next = tl.playing(from: from, to: to, promotion: promotion) else { return }
+        lowConfidenceSquares = []
         timeline = next
+        if moveSounds {
+            soundPlayer.play(.from(san: next.moves.last?.san))
+        }
         syncDrafts()
         syncEngine()
     }
 
     public func playUCIMove(_ uci: String) {
-        guard let move = ChessMove(uci: uci),
-              let tl = timeline,
-              let next = tl.playing(from: move.from, to: move.to, promotion: move.promotion) else {
+        playUCILine([uci])
+    }
+
+    public func playUCILine(_ uciMoves: [String]) {
+        guard let tl = timeline, let next = tl.playingUCISequence(uciMoves) else {
             return
         }
+        lowConfidenceSquares = []
         timeline = next
+        if moveSounds {
+            soundPlayer.play(.from(san: next.moves.last?.san))
+        }
         syncDrafts()
         syncEngine()
     }
 
     public func applyEditedPosition(_ pos: ChessPosition) {
+        lowConfidenceSquares = []
         timeline = GameTimeline(initialFEN: pos.fen)
         syncDrafts()
         syncEngine()
@@ -357,8 +528,18 @@ public final class ValkLensViewModel {
 
     public func navigate(to index: Int) {
         guard var tl = timeline else { return }
-        tl.currentIndex = min(max(0, index), tl.moves.count)
+        let clamped = min(max(0, index), tl.moves.count)
+        guard clamped != tl.currentIndex else { return }
+        let steppingForward = clamped > tl.currentIndex
+        tl.currentIndex = clamped
         timeline = tl
+        if moveSounds {
+            if steppingForward && clamped > 0 {
+                soundPlayer.play(.from(san: tl.moves[clamped - 1].san))
+            } else {
+                soundPlayer.play(.move)
+            }
+        }
         syncDrafts()
         syncEngine()
     }
@@ -380,6 +561,7 @@ public final class ValkLensViewModel {
         banner = nil
         detectedBoards = []
         selectedBoardIndex = 0
+        lowConfidenceSquares = []
         timeline = GameTimeline(initialFEN: parsed.fen)
         syncDrafts()
         syncEngine()
@@ -394,6 +576,7 @@ public final class ValkLensViewModel {
         banner = nil
         detectedBoards = []
         selectedBoardIndex = 0
+        lowConfidenceSquares = []
         timeline = loaded
         syncDrafts()
         syncEngine()
@@ -406,6 +589,16 @@ public final class ValkLensViewModel {
         Task {
             try? await Task.sleep(for: .seconds(1.4))
             copiedFEN = false
+        }
+    }
+
+    public func copyPGNToClipboard() {
+        guard let pgn = timeline?.toPGN(), !pgn.isEmpty else { return }
+        UIPasteboard.general.string = pgn
+        copiedPGN = true
+        Task {
+            try? await Task.sleep(for: .seconds(1.4))
+            copiedPGN = false
         }
     }
 

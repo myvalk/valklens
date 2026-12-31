@@ -1,44 +1,63 @@
 import { useState } from 'react';
-import { Infinity as InfinityIcon, Settings } from 'lucide-react';
-import { uciLineToSan } from '@valklens/core';
+import { Crosshair, Infinity as InfinityIcon, Settings } from 'lucide-react';
+import { getFenTurn, uciLineToSan } from '@valklens/core';
 import { formatEvalScore, type EngineStatus } from '../engine/stockfish';
 import type { ValkLensSettings } from '../storage';
 
 interface EnginePanelProps {
   fen: string;
   enabled: boolean;
+  threatMode: boolean;
+  threatAvailable: boolean;
   status: EngineStatus;
   settings: ValkLensSettings;
   onToggle: (next: boolean) => void;
+  onToggleThreat: () => void;
   onUpdateSettings: (patch: Partial<ValkLensSettings>) => void;
-  onPlayUciMove: (uci: string) => void;
+  onPlayUciLine: (uciMoves: string[]) => void;
 }
 
 const LINE_OPTIONS = [1, 2, 3, 4, 5] as const;
 const HASH_OPTIONS = [16, 32, 64, 128] as const;
 
+function parseFullmoveNumber(fen: string): number {
+  const parts = fen.trim().split(/\s+/);
+  const n = Number(parts[5]);
+  return Number.isInteger(n) && n > 0 ? n : 1;
+}
+
 export function EnginePanel({
   fen,
   enabled,
+  threatMode,
+  threatAvailable,
   status,
   settings,
   onToggle,
+  onToggleThreat,
   onUpdateSettings,
-  onPlayUciMove,
+  onPlayUciLine,
 }: EnginePanelProps) {
   const [configOpen, setConfigOpen] = useState(false);
   const topLine = status.lines[0];
   const scoreText = topLine ? formatEvalScore(topLine) : '—';
   const whiteAdv = !topLine || topLine.scoreValue >= 0;
+  const startTurn = getFenTurn(fen);
+  const startMoveNum = parseFullmoveNumber(fen);
+  const activeThreat = enabled && threatMode && threatAvailable;
 
   return (
     <div className="vl-card vl-engine-box">
       <div className="vl-engine-head">
         <div className="vl-engine-meta">
           <span>Stockfish 19</span>
-          {enabled && (
+          {enabled && (!threatMode || threatAvailable) && (
             <>
-              <span className={`vl-eval-pill ${whiteAdv ? 'vl-white-adv' : ''}`}>
+              <span
+                className={`vl-eval-pill ${
+                  activeThreat ? 'vl-threat-eval' : whiteAdv ? 'vl-white-adv' : ''
+                }`}
+              >
                 {scoreText}
               </span>
               <span className="vl-depth-pill">
@@ -53,6 +72,24 @@ export function EnginePanel({
         </div>
 
         <div className="vl-engine-controls">
+          <button
+            type="button"
+            className={`vl-icon-btn vl-threat-icon-btn ${threatMode ? 'vl-active' : ''}`}
+            disabled={!threatAvailable && !threatMode}
+            onClick={onToggleThreat}
+            title={
+              !threatAvailable
+                ? 'Opponent threat unavailable while in check'
+                : threatMode
+                  ? 'Exit opponent threat mode'
+                  : 'Show opponent threat (null-move evaluation)'
+            }
+            aria-label={threatMode ? 'Exit opponent threat mode' : 'Show opponent threat'}
+            aria-pressed={threatMode}
+          >
+            <Crosshair size={14} />
+          </button>
+
           <button
             type="button"
             className={`vl-icon-btn ${configOpen ? 'vl-active' : ''}`}
@@ -153,33 +190,103 @@ export function EnginePanel({
         </div>
       )}
 
-      {enabled && status.error && (
+      {enabled && threatMode && !threatAvailable && (
+        <div className="vl-threat-note">
+          King is in check — opponent null-move threat is unavailable.
+        </div>
+      )}
+
+      {enabled && (!threatMode || threatAvailable) && status.error && (
         <div style={{ marginTop: 8, color: 'var(--vl-error)', fontSize: 12 }}>
           {status.error}
         </div>
       )}
 
-      {enabled && !status.error && status.lines.length > 0 && (
-        <div className="vl-pv-list">
-          {status.lines.map((line) => {
-            const sanMoves = uciLineToSan(fen, line.pv, 7);
-            const firstUci = line.pv[0];
-            return (
-              <div
-                key={line.multipv}
-                className="vl-pv-row"
-                title="Click to play move"
-                onClick={() => {
-                  if (firstUci) onPlayUciMove(firstUci);
-                }}
-              >
-                <span className="vl-pv-score">{formatEvalScore(line)}</span>
-                <span className="vl-pv-moves">{sanMoves.join(' ')}</span>
-              </div>
-            );
-          })}
-        </div>
-      )}
+      {enabled &&
+        (!threatMode || threatAvailable) &&
+        !status.error &&
+        status.lines.length > 0 && (
+          <div className="vl-pv-list">
+            {status.lines.map((line) => {
+              const sanMoves = uciLineToSan(fen, line.pv, 7);
+              let moveNum = startMoveNum;
+              let turn: 'w' | 'b' = startTurn;
+              const tokens = sanMoves.map((san, idx) => {
+                let prefix = '';
+                if (turn === 'w') {
+                  prefix = `${moveNum}.`;
+                  turn = 'b';
+                } else {
+                  if (idx === 0) prefix = `${moveNum}…`;
+                  moveNum += 1;
+                  turn = 'w';
+                }
+                return { san, prefix, idx };
+              });
+
+              return (
+                <div
+                  key={line.multipv}
+                  className={`vl-pv-row ${activeThreat ? 'vl-threat-row' : ''}`}
+                >
+                  {activeThreat ? (
+                    <span className="vl-pv-score vl-threat-score">
+                      {formatEvalScore(line)}
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      className="vl-pv-score"
+                      title="Play best move"
+                      onClick={() => {
+                        if (line.pv[0]) onPlayUciLine([line.pv[0]]);
+                      }}
+                    >
+                      {formatEvalScore(line)}
+                    </button>
+                  )}
+
+                  <div
+                    className="vl-pv-moves"
+                    role="group"
+                    aria-label={
+                      activeThreat
+                        ? `Opponent threat line ${line.multipv}`
+                        : `Engine line ${line.multipv}`
+                    }
+                  >
+                    {tokens.map(({ san, prefix, idx }) =>
+                      activeThreat ? (
+                        <span
+                          key={`${line.multipv}-${idx}`}
+                          className="vl-pv-move-readonly"
+                        >
+                          {prefix && <span className="vl-pv-movenum">{prefix}</span>}
+                          <span>{san}</span>
+                        </span>
+                      ) : (
+                        <button
+                          key={`${line.multipv}-${idx}`}
+                          type="button"
+                          className="vl-pv-move-btn"
+                          title={
+                            idx === 0
+                              ? `Play ${san}`
+                              : `Jump ${idx + 1} plies to ${prefix ? `${prefix} ` : ''}${san}`
+                          }
+                          onClick={() => onPlayUciLine(line.pv.slice(0, idx + 1))}
+                        >
+                          {prefix && <span className="vl-pv-movenum">{prefix}</span>}
+                          <span>{san}</span>
+                        </button>
+                      )
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
     </div>
   );
 }

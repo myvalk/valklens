@@ -3,3 +3,4 @@ export * from './pgn.js';
 export * from './export.js';
 export * from './recognizer.js';
 export * from './lastMoveTurn.js';
+export * from './openings.js';

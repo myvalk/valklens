@@ -69,6 +69,60 @@ export function playMoveOnTimeline(
   }
 }
 
+export function playUciSequenceOnTimeline(
+  timeline: GameTimeline,
+  uciMoves: string[]
+): GameTimeline | null {
+  if (uciMoves.length === 0) return null;
+  let next: GameTimeline = timeline;
+  for (const uci of uciMoves) {
+    if (uci.length < 4) break;
+    const from = uci.slice(0, 2);
+    const to = uci.slice(2, 4);
+    const promo = (uci[4] as 'q' | 'r' | 'b' | 'n' | undefined) ?? 'q';
+    const advanced = playMoveOnTimeline(next, from, to, promo);
+    if (!advanced) break;
+    next = advanced;
+  }
+  return next === timeline ? null : next;
+}
+
+export function isPromotionMove(fen: string, from: string, to: string): boolean {
+  if (!hasBothKings(fen)) return false;
+  try {
+    const chess = new Chess(fen);
+    return chess
+      .moves({ verbose: true })
+      .some((m) => m.from === from && m.to === to && Boolean(m.promotion));
+  } catch {
+    return false;
+  }
+}
+
+export function getInCheckColor(fen: string): 'white' | 'black' | false {
+  if (!hasBothKings(fen)) return false;
+  try {
+    const chess = new Chess(fen);
+    if (!chess.inCheck()) return false;
+    return getFenTurn(fen) === 'w' ? 'white' : 'black';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Builds the null-move (opponent-to-move) FEN used for Dedicated Threat Mode.
+ * Returns null if the current side is in check or the position is invalid for Stockfish
+ * (passing the turn while in check would leave the king capturable).
+ */
+export function getThreatFen(fen: string): string | null {
+  if (validatePositionForEngine(fen) !== null) return null;
+  if (getInCheckColor(fen) !== false) return null;
+  const flipped = setFenTurn(fen, getFenTurn(fen) === 'w' ? 'b' : 'w');
+  if (validatePositionForEngine(flipped) !== null) return null;
+  return flipped;
+}
+
 export function getLegalDests(fen: string): Map<string, string[]> {
   const dests = new Map<string, string[]>();
   if (!hasBothKings(fen)) return dests;

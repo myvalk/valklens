@@ -13,6 +13,7 @@ export interface ValkLensSettings {
   multiPv: number;
   hashMb: number;
   showBestMoveArrow: boolean;
+  moveSounds: boolean;
 }
 
 export interface TabWorkspaceState {
@@ -20,10 +21,12 @@ export interface TabWorkspaceState {
   scannedBaseFen: string | null;
   detectedBoards: ValkLensScanResult[];
   selectedBoardIndex: number;
+  lowConfidenceSquares?: string[];
   orientation: Orientation;
   preferredTurn: SideColor;
   editMode: boolean;
   engineEnabled: boolean;
+  threatMode?: boolean;
 }
 
 export const DEFAULT_SETTINGS: ValkLensSettings = {
@@ -35,6 +38,7 @@ export const DEFAULT_SETTINGS: ValkLensSettings = {
   multiPv: 2,
   hashMb: 32,
   showBestMoveArrow: true,
+  moveSounds: false,
 };
 
 const STORAGE_KEY = 'valklens_settings_v2';

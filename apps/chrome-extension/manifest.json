@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "ValkLens — Chess Board Scanner & Analysis",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Scan any chessboard from your active tab, screen capture, or uploaded screenshot into FEN and analyze locally with Stockfish.",
   "icons": {
     "16": "icons/icon-16.png",
@@ -10,12 +10,21 @@
     "128": "icons/icon-128.png"
   },
   "action": {
-    "default_title": "Open ValkLens for this tab",
+    "default_title": "Open ValkLens for this tab (Alt+Shift+V)",
     "default_icon": {
       "16": "icons/icon-16.png",
       "32": "icons/icon-32.png",
       "48": "icons/icon-48.png",
       "128": "icons/icon-128.png"
+    }
+  },
+  "commands": {
+    "_execute_action": {
+      "suggested_key": {
+        "default": "Alt+Shift+V",
+        "mac": "Alt+Shift+V"
+      },
+      "description": "Open ValkLens for the active tab"
     }
   },
   "permissions": ["sidePanel", "activeTab", "scripting", "storage"],

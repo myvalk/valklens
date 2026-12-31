@@ -26,7 +26,52 @@ export interface ValkLensScanResult extends RecognitionResult {
   minConfidence: number;
   reliable: boolean;
   plausible: boolean;
+  /** Algebraic squares (e.g. "e4") where tile confidence was low and should be verified. */
+  lowConfidenceSquares?: string[];
   thumbnailDataUrl?: string;
+}
+
+const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'] as const;
+
+function extractLowConfidenceSquares(
+  confidences: number[],
+  orientation: Orientation,
+  plausible: boolean
+): string[] {
+  const toSquare = (idx: number): string => {
+    const r = Math.floor(idx / 8); // 0 = rank 1 .. 7 = rank 8 (as read white-at-bottom)
+    const f = idx % 8; // 0 = file a .. 7 = file h
+    const mappedFile = orientation === 'black' ? 7 - f : f;
+    const mappedRank = orientation === 'black' ? 8 - r : r + 1;
+    return `${FILES[mappedFile]}${mappedRank}`;
+  };
+
+  const belowFloor: { sq: string; conf: number }[] = [];
+  for (let i = 0; i < confidences.length && i < 64; i++) {
+    if (confidences[i] < CONFIDENCE_FLOOR) {
+      belowFloor.push({ sq: toSquare(i), conf: confidences[i] });
+    }
+  }
+
+  if (belowFloor.length > 0) {
+    return belowFloor
+      .sort((a, b) => a.conf - b.conf)
+      .slice(0, 6)
+      .map((entry) => entry.sq);
+  }
+
+  // If the board failed king plausibility despite all tiles >= floor,
+  // point the user to the 2 least-confident squares under 95%.
+  if (!plausible) {
+    return confidences
+      .map((conf, idx) => ({ sq: toSquare(idx), conf }))
+      .filter((entry) => entry.conf < 0.95)
+      .sort((a, b) => a.conf - b.conf)
+      .slice(0, 2)
+      .map((entry) => entry.sq);
+  }
+
+  return [];
 }
 
 const MAX_DETECT_DIM = 1600;
@@ -343,6 +388,12 @@ export async function recognizeAllChessboards(
         maskGrayRegion(workingGray, bestBox, 6);
       }
 
+      const lowConfidenceSquares = extractLowConfidenceSquares(
+        bestRead.confidences,
+        orientation,
+        plausible
+      );
+
       results.push({
         placement: finalPlacement,
         fen,
@@ -351,6 +402,7 @@ export async function recognizeAllChessboards(
         minConfidence: bestRead.minConfidence,
         reliable,
         plausible,
+        lowConfidenceSquares,
         bbox,
         thumbnailDataUrl,
         elapsedMs,
