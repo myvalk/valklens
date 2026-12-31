@@ -1,3 +1,6 @@
+import type { GameTimeline, Orientation, SideColor } from '@valklens/core';
+import type { ValkLensScanResult } from './vision/recognizer';
+
 export type ScanMode = 'auto' | 'select' | 'screen' | 'upload';
 export type ThemePreference = 'system' | 'light' | 'dark';
 
@@ -12,6 +15,17 @@ export interface ValkLensSettings {
   showBestMoveArrow: boolean;
 }
 
+export interface TabWorkspaceState {
+  timeline: GameTimeline | null;
+  scannedBaseFen: string | null;
+  detectedBoards: ValkLensScanResult[];
+  selectedBoardIndex: number;
+  orientation: Orientation;
+  preferredTurn: SideColor;
+  editMode: boolean;
+  engineEnabled: boolean;
+}
+
 export const DEFAULT_SETTINGS: ValkLensSettings = {
   defaultScanMode: 'auto',
   theme: 'system',
@@ -24,6 +38,11 @@ export const DEFAULT_SETTINGS: ValkLensSettings = {
 };
 
 const STORAGE_KEY = 'valklens_settings_v2';
+const TAB_STORAGE_PREFIX = 'valklens_tab_v1_';
+
+function tabStorageKey(tabId: number): string {
+  return `${TAB_STORAGE_PREFIX}${tabId}`;
+}
 
 export async function loadSettings(): Promise<ValkLensSettings> {
   try {
@@ -51,5 +70,54 @@ export async function saveSettings(settings: ValkLensSettings): Promise<void> {
     }
   } catch {
     // Ignore storage errors
+  }
+}
+
+export async function loadTabWorkspace(
+  tabId: number
+): Promise<TabWorkspaceState | null> {
+  const key = tabStorageKey(tabId);
+  try {
+    if (typeof chrome !== 'undefined' && chrome.storage?.session) {
+      const result = await chrome.storage.session.get(key);
+      if (result && result[key]) {
+        return result[key] as TabWorkspaceState;
+      }
+    } else if (typeof sessionStorage !== 'undefined') {
+      const raw = sessionStorage.getItem(key);
+      if (raw) return JSON.parse(raw) as TabWorkspaceState;
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return null;
+}
+
+export async function saveTabWorkspace(
+  tabId: number,
+  state: TabWorkspaceState
+): Promise<void> {
+  const key = tabStorageKey(tabId);
+  try {
+    if (typeof chrome !== 'undefined' && chrome.storage?.session) {
+      await chrome.storage.session.set({ [key]: state });
+    } else if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.setItem(key, JSON.stringify(state));
+    }
+  } catch {
+    // Retry without board thumbnails if session storage quota is tight
+    try {
+      const compact: TabWorkspaceState = {
+        ...state,
+        detectedBoards: state.detectedBoards.map(({ thumbnailDataUrl: _t, ...rest }) => rest),
+      };
+      if (typeof chrome !== 'undefined' && chrome.storage?.session) {
+        await chrome.storage.session.set({ [key]: compact });
+      } else if (typeof sessionStorage !== 'undefined') {
+        sessionStorage.setItem(key, JSON.stringify(compact));
+      }
+    } catch {
+      // Ignore storage errors
+    }
   }
 }

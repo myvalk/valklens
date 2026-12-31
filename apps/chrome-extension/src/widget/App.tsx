@@ -40,7 +40,9 @@ import { StockfishController, type EngineStatus } from './engine/stockfish';
 import {
   DEFAULT_SETTINGS,
   loadSettings,
+  loadTabWorkspace,
   saveSettings,
+  saveTabWorkspace,
   type ScanMode,
   type ValkLensSettings,
 } from './storage';
@@ -58,6 +60,14 @@ function hasChromeExtensionRuntime(): boolean {
   return Boolean(typeof chrome !== 'undefined' && chrome.runtime?.id && chrome.runtime?.sendMessage);
 }
 
+function parsePanelTabId(): number | null {
+  if (typeof window === 'undefined') return null;
+  const raw = new URLSearchParams(window.location.search).get('tabId');
+  if (!raw) return null;
+  const parsed = Number(raw);
+  return Number.isInteger(parsed) && parsed >= 0 ? parsed : null;
+}
+
 function blobToDataUrl(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -69,12 +79,17 @@ function blobToDataUrl(blob: Blob): Promise<string> {
 
 export function App() {
   const hasExtensionApi = useMemo(() => hasChromeExtensionRuntime(), []);
+  const panelTabId = useMemo(() => parsePanelTabId(), []);
 
   const [settings, setSettings] = useState<ValkLensSettings>(DEFAULT_SETTINGS);
   const [systemDark, setSystemDark] = useState<boolean>(() =>
     typeof window !== 'undefined' &&
     window.matchMedia('(prefers-color-scheme: dark)').matches
   );
+  const [pageVisible, setPageVisible] = useState<boolean>(() =>
+    typeof document === 'undefined' ? true : !document.hidden
+  );
+  const [tabHydrated, setTabHydrated] = useState<boolean>(() => panelTabId === null);
   const [scanMode, setScanMode] = useState<ScanMode>(hasExtensionApi ? 'auto' : 'screen');
   const [preferredTurn, setPreferredTurn] = useState<SideColor>('w');
   const [timeline, setTimeline] = useState<GameTimeline | null>(null);
@@ -134,6 +149,65 @@ export function App() {
     document.documentElement.setAttribute('data-theme', resolvedTheme);
   }, [resolvedTheme]);
 
+  // Pause background CPU usage when this tab's side panel is hidden
+  useEffect(() => {
+    const onVisibilityChange = () => setPageVisible(!document.hidden);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', onVisibilityChange);
+  }, []);
+
+  // Hydrate per-tab workspace state when Chrome reloads this tab's side panel
+  useEffect(() => {
+    if (panelTabId === null) {
+      setTabHydrated(true);
+      return;
+    }
+    let cancelled = false;
+    void loadTabWorkspace(panelTabId).then((saved) => {
+      if (cancelled) return;
+      if (saved) {
+        setTimeline(saved.timeline);
+        setScannedBaseFen(saved.scannedBaseFen);
+        setDetectedBoards(saved.detectedBoards ?? []);
+        setSelectedBoardIndex(saved.selectedBoardIndex ?? 0);
+        setOrientation(saved.orientation ?? 'white');
+        setPreferredTurn(saved.preferredTurn ?? 'w');
+        setEditMode(Boolean(saved.editMode));
+        setEngineEnabled(Boolean(saved.engineEnabled));
+      }
+      setTabHydrated(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [panelTabId]);
+
+  // Persist per-tab workspace state so switching tabs preserves each tab's position
+  useEffect(() => {
+    if (panelTabId === null || !tabHydrated) return;
+    void saveTabWorkspace(panelTabId, {
+      timeline,
+      scannedBaseFen,
+      detectedBoards,
+      selectedBoardIndex,
+      orientation,
+      preferredTurn,
+      editMode,
+      engineEnabled,
+    });
+  }, [
+    panelTabId,
+    tabHydrated,
+    timeline,
+    scannedBaseFen,
+    detectedBoards,
+    selectedBoardIndex,
+    orientation,
+    preferredTurn,
+    editMode,
+    engineEnabled,
+  ]);
+
   // Load persisted preferences and warm up ONNX recognizer
   useEffect(() => {
     void loadSettings().then((loaded) => {
@@ -188,7 +262,7 @@ export function App() {
       infinite: settings.infiniteAnalysis,
       hashMb: settings.hashMb,
     });
-    if (engineEnabled && currentFen && !editMode) {
+    if (engineEnabled && currentFen && !editMode && pageVisible) {
       sf.analyze(currentFen);
     } else {
       sf.stop();
@@ -197,6 +271,7 @@ export function App() {
     engineEnabled,
     currentFen,
     editMode,
+    pageVisible,
     settings.multiPv,
     settings.engineDepth,
     settings.infiniteAnalysis,
@@ -315,6 +390,17 @@ export function App() {
     if (!hasExtensionApi) return;
 
     const listener = (message: RuntimeMessage) => {
+      if (
+        (message.type === 'VALKLENS_AREA_CAPTURED' ||
+          message.type === 'VALKLENS_AREA_ERROR' ||
+          message.type === 'VALKLENS_AREA_CANCELLED') &&
+        panelTabId !== null &&
+        message.tabId !== undefined &&
+        message.tabId !== panelTabId
+      ) {
+        return;
+      }
+
       if (message.type === 'VALKLENS_AREA_CAPTURED') {
         setLastSourceDataUrl(message.dataUrl);
         void cropDataUrlToBlob(message.dataUrl, message.cropRect)
@@ -341,7 +427,7 @@ export function App() {
 
     chrome.runtime.onMessage.addListener(listener);
     return () => chrome.runtime.onMessage.removeListener(listener);
-  }, [hasExtensionApi, runImageRecognition]);
+  }, [hasExtensionApi, panelTabId, runImageRecognition]);
 
   // Global clipboard paste (Cmd+V / Ctrl+V)
   useEffect(() => {
@@ -428,6 +514,7 @@ export function App() {
     try {
       const res = (await chrome.runtime.sendMessage({
         type: 'VALKLENS_CAPTURE_ACTIVE_TAB',
+        tabId: panelTabId ?? undefined,
       } satisfies RuntimeMessage)) as CaptureTabResponse;
       if (!res?.ok || !res.dataUrl) {
         setScanning(false);
@@ -463,6 +550,7 @@ export function App() {
     try {
       const res = (await chrome.runtime.sendMessage({
         type: 'VALKLENS_START_SELECT_AREA',
+        tabId: panelTabId ?? undefined,
       } satisfies RuntimeMessage)) as ActionResponse;
       if (!res?.ok) {
         setBanner({
