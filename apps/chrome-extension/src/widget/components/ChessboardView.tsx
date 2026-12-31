@@ -40,12 +40,14 @@ interface ChessboardViewProps {
   lowConfidenceSquares?: string[];
   editMode: boolean;
   showArrows: boolean;
+  threatMode?: boolean;
   engineLines: EngineLine[];
   onPlayMove: (from: string, to: string, promotion?: PromotionRole) => void;
   onEditFen: (nextFen: string) => void;
 }
 
 const VALK_ARROW_COLOR = '#8B5E34';
+const THREAT_ARROW_COLOR = '#C93838';
 const VALK_BRUSH_LEVELS = 10;
 
 const PROMOTION_OPTIONS: { code: PromotionRole; role: PieceRole; label: string }[] = [
@@ -64,12 +66,19 @@ const VALK_DRAW_BRUSHES: Partial<DrawBrushes> = (() => {
   const brushes: Record<string, DrawBrush> = {};
   for (let i = 0; i < VALK_BRUSH_LEVELS; i++) {
     const t = i / (VALK_BRUSH_LEVELS - 1);
-    const key = `valk${i}`;
-    brushes[key] = {
-      key,
+    const opacity = Number((0.28 + t * 0.58).toFixed(2));
+    const lineWidth = Number((7.5 + t * 8.0).toFixed(1));
+    brushes[`valk${i}`] = {
+      key: `valk${i}`,
       color: VALK_ARROW_COLOR,
-      opacity: Number((0.28 + t * 0.58).toFixed(2)),
-      lineWidth: Number((7.5 + t * 8.0).toFixed(1)),
+      opacity,
+      lineWidth,
+    };
+    brushes[`threat${i}`] = {
+      key: `threat${i}`,
+      color: THREAT_ARROW_COLOR,
+      opacity,
+      lineWidth,
     };
   }
   return brushes;
@@ -111,6 +120,7 @@ export function ChessboardView({
   lowConfidenceSquares,
   editMode,
   showArrows,
+  threatMode = false,
   engineLines,
   onPlayMove,
   onEditFen,
@@ -132,9 +142,11 @@ export function ChessboardView({
 
   const shapes = useMemo<DrawShape[]>(() => {
     if (editMode || !showArrows || engineLines.length === 0) return [];
-    const turn = getFenTurn(fen);
+    const boardTurn = getFenTurn(fen);
+    const evalTurn = threatMode ? (boardTurn === 'w' ? 'b' : 'w') : boardTurn;
+    const brushPrefix = threatMode ? 'threat' : 'valk';
     const lines = engineLines.slice(0, 5);
-    const probs = lines.map((l) => lineWinProbabilityForMover(l, turn));
+    const probs = lines.map((l) => lineWinProbabilityForMover(l, evalTurn));
     const bestProb = Math.max(...probs);
 
     const ranked: DrawShape[] = [];
@@ -153,13 +165,13 @@ export function ChessboardView({
       ranked.push({
         orig: uci.slice(0, 2) as Key,
         dest: uci.slice(2, 4) as Key,
-        brush: `valk${level}`,
+        brush: `${brushPrefix}${level}`,
       });
     });
 
     // Draw weaker lines first so the strongest (darkest & thickest) arrow renders on top
     return ranked.reverse();
-  }, [editMode, showArrows, engineLines, fen]);
+  }, [editMode, showArrows, threatMode, engineLines, fen]);
 
   useEffect(() => {
     const el = boardElRef.current;

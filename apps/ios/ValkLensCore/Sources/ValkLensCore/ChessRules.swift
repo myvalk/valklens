@@ -567,6 +567,14 @@ public struct ChessPosition: Equatable, Sendable {
         return kingSquare(for: turn)
     }
 
+    /// Null-move (opponent-to-move) position for Dedicated Threat Mode; nil when in check or illegal.
+    public var threatPosition: ChessPosition? {
+        guard engineValidationError == nil, !isInCheck(turn) else { return nil }
+        let flipped = withTurn(turn.opposite)
+        guard flipped.engineValidationError == nil else { return nil }
+        return flipped
+    }
+
     public func applyUnchecked(_ move: ChessMove) -> ChessPosition {
         var next = self
         guard let moving = next.board[move.from.index] else { return next }

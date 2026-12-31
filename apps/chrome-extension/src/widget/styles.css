@@ -1032,6 +1032,8 @@ body,
   display: flex;
   align-items: center;
   gap: 2px;
+  min-width: 0;
+  flex: 1;
 }
 
 .vl-ply-badge {
@@ -1039,7 +1041,40 @@ body,
   font-variant-numeric: tabular-nums;
   font-size: 11px;
   color: var(--vl-on-surface-variant);
+  margin-left: 6px;
+  flex-shrink: 0;
+}
+
+.vl-opening-badge {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
   margin-left: 8px;
+  padding: 2px 7px;
+  border-radius: var(--vl-radius-full);
+  background: var(--vl-surface-container);
+  border: 1px solid var(--vl-outline-variant);
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.vl-opening-eco {
+  font-family: var(--vl-font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--vl-tertiary);
+  flex-shrink: 0;
+}
+
+.vl-opening-name {
+  font-family: var(--vl-font-sans);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--vl-on-surface);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Stockfish Panel */
@@ -1058,6 +1093,63 @@ body,
   display: flex;
   align-items: center;
   gap: 6px;
+}
+
+.vl-threat-btn {
+  border: 1px solid var(--vl-outline-variant);
+  background: var(--vl-surface-low);
+  color: var(--vl-on-surface-variant);
+  font-family: var(--vl-font-sans);
+  font-size: 11px;
+  font-weight: 600;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: var(--vl-radius-full);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  transition: background var(--vl-ease), color var(--vl-ease), border-color var(--vl-ease), opacity var(--vl-ease);
+}
+
+.vl-threat-btn:hover:not(:disabled) {
+  background: var(--vl-surface-container);
+  color: var(--vl-on-surface);
+  border-color: var(--vl-outline);
+}
+
+.vl-threat-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.vl-threat-btn.vl-active {
+  background: #c93838;
+  border-color: #c93838;
+  color: #ffffff;
+}
+
+.vl-threat-pill {
+  font-family: var(--vl-font-sans);
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: var(--vl-radius-full);
+  background: rgba(201, 56, 56, 0.14);
+  color: #c93838;
+  border: 1px solid rgba(201, 56, 56, 0.35);
+}
+
+[data-theme='dark'] .vl-threat-pill {
+  background: rgba(224, 82, 82, 0.18);
+  color: #ff9c94;
+  border-color: rgba(224, 82, 82, 0.4);
+}
+
+.vl-threat-note {
+  margin-top: 8px;
+  font-size: 11.5px;
+  color: var(--vl-on-surface-variant);
 }
 
 .vl-engine-drawer {
@@ -1321,6 +1413,32 @@ body,
 .vl-pv-move-btn:hover {
   background: var(--vl-tertiary-container);
   color: var(--vl-on-tertiary-container);
+}
+
+.vl-pv-row.vl-threat-row {
+  border-color: rgba(201, 56, 56, 0.35);
+  background: rgba(201, 56, 56, 0.06);
+}
+
+.vl-pv-score.vl-threat-score {
+  color: #c93838;
+  cursor: default;
+}
+
+[data-theme='dark'] .vl-pv-score.vl-threat-score {
+  color: #ff9c94;
+}
+
+.vl-pv-move-readonly {
+  color: var(--vl-on-surface);
+  font-family: var(--vl-font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11.5px;
+  padding: 2px 4px;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 2px;
 }
 
 .vl-pv-movenum {

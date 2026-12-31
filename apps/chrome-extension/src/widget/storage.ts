@@ -25,6 +25,7 @@ export interface TabWorkspaceState {
   preferredTurn: SideColor;
   editMode: boolean;
   engineEnabled: boolean;
+  threatMode?: boolean;
 }
 
 export const DEFAULT_SETTINGS: ValkLensSettings = {

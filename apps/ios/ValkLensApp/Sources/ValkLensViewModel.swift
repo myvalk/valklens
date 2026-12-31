@@ -33,6 +33,7 @@ public final class ValkLensViewModel {
     public var editMode = false
     public var isScanning = false
     public var engineEnabled = false
+    public var threatMode = false
     public var copiedFEN = false
     public var copiedPGN = false
     public var banner: ScanBanner?
@@ -107,6 +108,26 @@ public final class ValkLensViewModel {
         currentPosition?.turn ?? preferredTurn
     }
 
+    public var currentOpening: OpeningInfo? {
+        timeline.flatMap { ECOOpenings.lookup(timeline: $0) }
+    }
+
+    public var threatFEN: String? {
+        currentPosition?.threatPosition?.fen
+    }
+
+    public var threatAvailable: Bool {
+        threatFEN != nil
+    }
+
+    public var activeThreatMode: Bool {
+        engineEnabled && threatMode && threatAvailable
+    }
+
+    public var engineTargetFEN: String? {
+        activeThreatMode ? threatFEN : currentFEN
+    }
+
     public func syncEngine() {
         stockfish.configure(
             multiPV: multiPV,
@@ -114,8 +135,14 @@ public final class ValkLensViewModel {
             infinite: infiniteAnalysis,
             hashMB: hashMB
         )
-        if engineEnabled, let fen = currentFEN, !editMode {
-            stockfish.analyze(fen: fen)
+        if engineEnabled, !editMode {
+            if threatMode && threatFEN == nil {
+                stockfish.stop()
+            } else if let fen = engineTargetFEN {
+                stockfish.analyze(fen: fen)
+            } else {
+                stockfish.stop()
+            }
         } else {
             stockfish.stop()
         }
@@ -123,7 +150,18 @@ public final class ValkLensViewModel {
 
     public func setEngineEnabled(_ next: Bool) {
         if next && editMode { editMode = false }
+        if !next { threatMode = false }
         engineEnabled = next
+        syncEngine()
+    }
+
+    public func toggleThreatMode() {
+        let next = !threatMode
+        if next {
+            if editMode { editMode = false }
+            if !engineEnabled { engineEnabled = true }
+        }
+        threatMode = next
         syncEngine()
     }
 

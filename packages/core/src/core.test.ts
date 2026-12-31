@@ -8,11 +8,14 @@ import {
   getInCheckColor,
   getLegalUciMoves,
   getLichessAnalysisUrl,
+  getThreatFen,
   hasBothKings,
   inferCastlingRights,
   inferTurnFromLastMove,
   isPromotionMove,
   loadTimelineFromPgn,
+  lookupOpening,
+  lookupOpeningForTimeline,
   normalizeFen,
   pieceMapToFen,
   playMoveOnTimeline,
@@ -133,6 +136,21 @@ describe('@valklens/core PGN & timeline', () => {
     const jumped = playUciSequenceOnTimeline(tl, ['e2e4', 'e7e5', 'g1f3']);
     expect(jumped?.moves.map((m) => m.san)).toEqual(['e4', 'e5', 'Nf3']);
     expect(jumped?.currentIndex).toBe(3);
+  });
+
+  it('looks up offline ECO openings by FEN and timeline and computes null-move threat FEN', () => {
+    // Sicilian Najdorf scanned directly without move history
+    const najdorfFen = 'rnbqkb1r/1p2pppp/p2p1n2/8/3NP3/2N5/PPP2PPP/R1BQKB1R w KQkq - 0 6';
+    expect(lookupOpening(najdorfFen)).toEqual({ eco: 'B90', name: 'Sicilian: Najdorf' });
+
+    // Timeline retains last matched opening after leaving book
+    const tl = createTimelineFromFen(START_FEN);
+    const played = playUciSequenceOnTimeline(tl, ['e2e4', 'c7c5', 'g1f3', 'd7d6', 'd2d4', 'c5d4', 'f3d4', 'g8f6', 'b1c3', 'a7a6', 'h2h3'])!;
+    expect(lookupOpeningForTimeline(played)).toEqual({ eco: 'B90', name: 'Sicilian: Najdorf' });
+
+    // Threat FEN flips side-to-move when not in check, and returns null when in check
+    expect(getThreatFen(START_FEN)).toBe('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR b KQkq - 0 1');
+    expect(getThreatFen('6R1/8/p3K1kp/8/6p1/P7/7P/8 b - - 0 1')).toBeNull();
   });
 });
 

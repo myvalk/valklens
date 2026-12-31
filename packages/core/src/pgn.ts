@@ -110,6 +110,19 @@ export function getInCheckColor(fen: string): 'white' | 'black' | false {
   }
 }
 
+/**
+ * Builds the null-move (opponent-to-move) FEN used for Dedicated Threat Mode.
+ * Returns null if the current side is in check or the position is invalid for Stockfish
+ * (passing the turn while in check would leave the king capturable).
+ */
+export function getThreatFen(fen: string): string | null {
+  if (validatePositionForEngine(fen) !== null) return null;
+  if (getInCheckColor(fen) !== false) return null;
+  const flipped = setFenTurn(fen, getFenTurn(fen) === 'w' ? 'b' : 'w');
+  if (validatePositionForEngine(flipped) !== null) return null;
+  return flipped;
+}
+
 export function getLegalDests(fen: string): Map<string, string[]> {
   const dests = new Map<string, string[]>();
   if (!hasBothKings(fen)) return dests;

@@ -628,7 +628,8 @@ public struct ContentView: View {
                     lastMove: timeline.lastMove,
                     lowConfidenceSquares: vm.lowConfidenceSquares,
                     editMode: vm.editMode,
-                    showArrows: vm.showBestMoveArrows && vm.engineEnabled,
+                    showArrows: vm.showBestMoveArrows && vm.engineEnabled && (!vm.threatMode || vm.threatAvailable),
+                    threatMode: vm.activeThreatMode,
                     engineLines: vm.stockfish.lines,
                     palette: palette,
                     onPlayMove: { from, to, promo in vm.playMove(from: from, to: to, promotion: promo) },
@@ -654,9 +655,31 @@ public struct ContentView: View {
                 )
                 .font(ValkFont.mono(11))
                 .foregroundStyle(palette.onSurfaceVariant)
-                .padding(.leading, 6)
+                .padding(.leading, 4)
+                .fixedSize()
 
-                Spacer()
+                if let opening = vm.currentOpening {
+                    HStack(spacing: 4) {
+                        Text(opening.eco)
+                            .font(ValkFont.mono(10.5))
+                            .foregroundStyle(palette.tertiary)
+                            .fixedSize()
+                        Text(opening.name)
+                            .font(ValkFont.sans(11, weight: .medium))
+                            .foregroundStyle(palette.onSurface)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(palette.surfaceContainer)
+                    .clipShape(Capsule())
+                    .overlay(Capsule().stroke(palette.outlineVariant, lineWidth: 1))
+                    .padding(.leading, 4)
+                    .accessibilityLabel(opening.displayLabel)
+                }
+
+                Spacer(minLength: 4)
 
                 navBtn("arrow.counterclockwise", disabled: timeline.moves.isEmpty) {
                     vm.resetToScanned()
@@ -692,17 +715,31 @@ public struct ContentView: View {
     // MARK: - Stockfish Card
 
     private func engineCard(fen: String) -> some View {
+        let activeThreat = vm.activeThreatMode
+        let evalFEN = vm.engineTargetFEN ?? fen
         let top = vm.stockfish.lines.first
         let whiteAdv = (top?.scoreValue ?? 0) >= 0
+        let threatAccent = effectiveScheme == .dark ? Color(hex: 0xFF9C94) : Color(hex: 0xC93838)
 
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
-                HStack(spacing: 7) {
+                HStack(spacing: 6) {
                     Text("Stockfish")
                         .font(ValkFont.sans(13.5, weight: .semibold))
                         .foregroundStyle(palette.onSurface)
 
-                    if vm.engineEnabled {
+                    if activeThreat {
+                        Text("Threat")
+                            .font(ValkFont.sans(10.5, weight: .semibold))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color(hex: 0xC93838, opacity: 0.16))
+                            .foregroundStyle(threatAccent)
+                            .clipShape(Capsule())
+                            .overlay(Capsule().stroke(Color(hex: 0xC93838, opacity: 0.35), lineWidth: 1))
+                    }
+
+                    if vm.engineEnabled && (!vm.threatMode || vm.threatAvailable) {
                         Text(top?.formattedScore ?? "—")
                             .font(ValkFont.mono(11.5))
                             .padding(.horizontal, 7)
@@ -722,9 +759,33 @@ public struct ContentView: View {
                     }
                 }
 
-                Spacer()
+                Spacer(minLength: 4)
 
-                HStack(spacing: 8) {
+                HStack(spacing: 6) {
+                    Button {
+                        vm.toggleThreatMode()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "scope")
+                                .font(.system(size: 11, weight: .semibold))
+                            Text("Threat")
+                                .font(ValkFont.sans(11, weight: .semibold))
+                        }
+                        .padding(.horizontal, 8)
+                        .frame(height: 28)
+                        .background(vm.threatMode ? Color(hex: 0xC93838) : palette.surfaceLow)
+                        .foregroundStyle(vm.threatMode ? Color.white : palette.onSurfaceVariant)
+                        .clipShape(Capsule())
+                        .overlay(
+                            Capsule()
+                                .stroke(vm.threatMode ? Color(hex: 0xC93838) : palette.outlineVariant, lineWidth: 1)
+                        )
+                        .opacity(!vm.threatAvailable && !vm.threatMode ? 0.4 : 1.0)
+                    }
+                    .disabled(!vm.threatAvailable && !vm.threatMode)
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(vm.threatMode ? "Exit opponent threat mode" : "Show opponent threat")
+
                     Button {
                         withAnimation(.easeOut(duration: 0.16)) {
                             showEngineSettings.toggle()
@@ -757,18 +818,22 @@ public struct ContentView: View {
                 engineSettingsDrawer
             }
 
-            if vm.engineEnabled, let err = vm.stockfish.error {
+            if vm.engineEnabled && vm.threatMode && !vm.threatAvailable {
+                Text("King is in check — opponent null-move threat is unavailable.")
+                    .font(ValkFont.sans(11.5))
+                    .foregroundStyle(palette.onSurfaceVariant)
+            } else if vm.engineEnabled, let err = vm.stockfish.error {
                 Text(err)
                     .font(ValkFont.sans(12))
                     .foregroundStyle(palette.error)
             } else if vm.engineEnabled, !vm.stockfish.lines.isEmpty {
-                let startPos = ChessPosition.parse(fen: fen)
+                let startPos = ChessPosition.parse(fen: evalFEN)
                 let startTurn = startPos?.turn ?? .white
                 let startMoveNum = startPos?.fullmoveNumber ?? 1
 
                 VStack(spacing: 5) {
                     ForEach(vm.stockfish.lines) { line in
-                        let sanMoves = GameTimeline.uciLineToSAN(fen: fen, uciMoves: line.pv, maxMoves: 7)
+                        let sanMoves = GameTimeline.uciLineToSAN(fen: evalFEN, uciMoves: line.pv, maxMoves: 7)
                         let tokens: [(idx: Int, prefix: String, san: String)] = {
                             var moveNum = startMoveNum
                             var turn = startTurn
@@ -787,25 +852,31 @@ public struct ContentView: View {
                         }()
 
                         HStack(spacing: 6) {
-                            Button {
-                                if let first = line.pv.first {
-                                    vm.playUCILine([first])
-                                }
-                            } label: {
+                            if activeThreat {
                                 Text(line.formattedScore)
                                     .font(ValkFont.mono(11.5))
-                                    .foregroundStyle(palette.tertiary)
+                                    .foregroundStyle(threatAccent)
                                     .frame(width: 44, alignment: .leading)
                                     .padding(.vertical, 3)
+                            } else {
+                                Button {
+                                    if let first = line.pv.first {
+                                        vm.playUCILine([first])
+                                    }
+                                } label: {
+                                    Text(line.formattedScore)
+                                        .font(ValkFont.mono(11.5))
+                                        .foregroundStyle(palette.tertiary)
+                                        .frame(width: 44, alignment: .leading)
+                                        .padding(.vertical, 3)
+                                }
+                                .buttonStyle(.plain)
                             }
-                            .buttonStyle(.plain)
 
                             ScrollView(.horizontal, showsIndicators: false) {
                                 HStack(spacing: 3) {
                                     ForEach(tokens, id: \.idx) { tok in
-                                        Button {
-                                            vm.playUCILine(Array(line.pv.prefix(tok.idx + 1)))
-                                        } label: {
+                                        if activeThreat {
                                             HStack(spacing: 2) {
                                                 if !tok.prefix.isEmpty {
                                                     Text(tok.prefix)
@@ -816,23 +887,40 @@ public struct ContentView: View {
                                                     .font(ValkFont.mono(11.5))
                                                     .foregroundStyle(palette.onSurface)
                                             }
-                                            .padding(.horizontal, 5)
+                                            .padding(.horizontal, 4)
                                             .padding(.vertical, 3)
-                                            .background(palette.surfaceContainer.opacity(0.6))
-                                            .clipShape(RoundedRectangle(cornerRadius: 4))
+                                        } else {
+                                            Button {
+                                                vm.playUCILine(Array(line.pv.prefix(tok.idx + 1)))
+                                            } label: {
+                                                HStack(spacing: 2) {
+                                                    if !tok.prefix.isEmpty {
+                                                        Text(tok.prefix)
+                                                            .font(ValkFont.mono(10.5))
+                                                            .foregroundStyle(palette.onSurfaceVariant)
+                                                    }
+                                                    Text(tok.san)
+                                                        .font(ValkFont.mono(11.5))
+                                                        .foregroundStyle(palette.onSurface)
+                                                }
+                                                .padding(.horizontal, 5)
+                                                .padding(.vertical, 3)
+                                                .background(palette.surfaceContainer.opacity(0.6))
+                                                .clipShape(RoundedRectangle(cornerRadius: 4))
+                                            }
+                                            .buttonStyle(.plain)
                                         }
-                                        .buttonStyle(.plain)
                                     }
                                 }
                             }
                         }
                         .padding(.horizontal, 8)
                         .padding(.vertical, 5)
-                        .background(palette.surfaceLow)
+                        .background(activeThreat ? Color(hex: 0xC93838, opacity: 0.08) : palette.surfaceLow)
                         .clipShape(RoundedRectangle(cornerRadius: 6))
                         .overlay(
                             RoundedRectangle(cornerRadius: 6)
-                                .stroke(palette.outlineVariant, lineWidth: 1)
+                                .stroke(activeThreat ? Color(hex: 0xC93838, opacity: 0.35) : palette.outlineVariant, lineWidth: 1)
                         )
                     }
                 }

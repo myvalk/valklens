@@ -15,7 +15,9 @@ import {
   getFenTurn,
   getLastMoveSquares,
   getLichessAnalysisUrl,
+  getThreatFen,
   loadTimelineFromPgn,
+  lookupOpeningForTimeline,
   playMoveOnTimeline,
   playUciSequenceOnTimeline,
   setFenTurn,
@@ -121,6 +123,7 @@ export function App() {
   } | null>(null);
 
   const [engineEnabled, setEngineEnabled] = useState(false);
+  const [threatMode, setThreatMode] = useState(false);
   const [engineStatus, setEngineStatus] = useState<EngineStatus>({
     ready: false,
     running: false,
@@ -177,6 +180,7 @@ export function App() {
         setPreferredTurn(saved.preferredTurn ?? 'w');
         setEditMode(Boolean(saved.editMode));
         setEngineEnabled(Boolean(saved.engineEnabled));
+        setThreatMode(Boolean(saved.threatMode));
       }
       setTabHydrated(true);
     });
@@ -198,6 +202,7 @@ export function App() {
       preferredTurn,
       editMode,
       engineEnabled,
+      threatMode,
     });
   }, [
     panelTabId,
@@ -211,6 +216,7 @@ export function App() {
     preferredTurn,
     editMode,
     engineEnabled,
+    threatMode,
   ]);
 
   // Load persisted preferences and warm up ONNX recognizer
@@ -243,10 +249,21 @@ export function App() {
   const currentFen = timeline ? getCurrentFen(timeline) : null;
   const currentTurn: SideColor = currentFen ? getFenTurn(currentFen) : preferredTurn;
   const lastMove = timeline ? getLastMoveSquares(timeline) : undefined;
+  const opening = useMemo(
+    () => (timeline ? lookupOpeningForTimeline(timeline) : null),
+    [timeline]
+  );
+  const threatFen = useMemo(
+    () => (currentFen ? getThreatFen(currentFen) : null),
+    [currentFen]
+  );
+  const threatAvailable = Boolean(threatFen);
+  const activeThreat = threatMode && threatAvailable;
+  const engineTargetFen = activeThreat ? threatFen : currentFen;
   const pgnText = useMemo(() => (timeline ? timelineToPgn(timeline) : ''), [timeline]);
   const displayEngineStatus = useMemo<EngineStatus>(
     () =>
-      currentFen && engineStatus.fen === currentFen
+      engineTargetFen && engineStatus.fen === engineTargetFen
         ? engineStatus
         : {
             ...engineStatus,
@@ -254,10 +271,10 @@ export function App() {
             lines: [],
             bestMove: undefined,
           },
-    [currentFen, engineStatus]
+    [engineTargetFen, engineStatus]
   );
 
-  // Run or stop Stockfish when FEN/toggle/settings change
+  // Run or stop Stockfish when FEN/toggle/threat/settings change
   useEffect(() => {
     const sf = stockfishRef.current;
     if (!sf) return;
@@ -267,14 +284,22 @@ export function App() {
       infinite: settings.infiniteAnalysis,
       hashMb: settings.hashMb,
     });
-    if (engineEnabled && currentFen && !editMode && pageVisible) {
-      sf.analyze(currentFen);
+    if (engineEnabled && !editMode && pageVisible) {
+      if (threatMode && !threatFen) {
+        sf.stop();
+      } else if (engineTargetFen) {
+        sf.analyze(engineTargetFen);
+      } else {
+        sf.stop();
+      }
     } else {
       sf.stop();
     }
   }, [
     engineEnabled,
-    currentFen,
+    engineTargetFen,
+    threatMode,
+    threatFen,
     editMode,
     pageVisible,
     settings.multiPv,
@@ -824,7 +849,12 @@ export function App() {
                   lastMove={lastMove}
                   lowConfidenceSquares={lowConfidenceSquares}
                   editMode={editMode}
-                  showArrows={settings.showBestMoveArrow && engineEnabled}
+                  showArrows={
+                    settings.showBestMoveArrow &&
+                    engineEnabled &&
+                    (!threatMode || threatAvailable)
+                  }
+                  threatMode={activeThreat}
                   engineLines={displayEngineStatus.lines}
                   onPlayMove={handlePlayMove}
                   onEditFen={handleEditFen}
@@ -888,6 +918,15 @@ export function App() {
                         ? 'Editor'
                         : 'Analysis'}
                   </span>
+                  {opening && (
+                    <span
+                      className="vl-opening-badge"
+                      title={`${opening.eco} · ${opening.name}`}
+                    >
+                      <span className="vl-opening-eco">{opening.eco}</span>
+                      <span className="vl-opening-name">{opening.name}</span>
+                    </span>
+                  )}
                 </div>
 
                 <button
@@ -904,13 +943,26 @@ export function App() {
             </div>
 
             <EnginePanel
-              fen={currentFen}
+              fen={engineTargetFen ?? currentFen}
               enabled={engineEnabled}
+              threatMode={threatMode}
+              threatAvailable={threatAvailable}
               status={displayEngineStatus}
               settings={settings}
               onToggle={(next) => {
                 if (next && editMode) setEditMode(false);
+                if (!next) setThreatMode(false);
                 setEngineEnabled(next);
+              }}
+              onToggleThreat={() => {
+                setThreatMode((prev) => {
+                  const next = !prev;
+                  if (next) {
+                    if (editMode) setEditMode(false);
+                    if (!engineEnabled) setEngineEnabled(true);
+                  }
+                  return next;
+                });
               }}
               onUpdateSettings={handleUpdateSettings}
               onPlayUciLine={handlePlayUciLine}

@@ -171,6 +171,18 @@ final class ValkLensCoreTests: XCTestCase {
         let jumped = try XCTUnwrap(tl.playingUCISequence(["e2e4", "e7e5", "g1f3"]))
         XCTAssertEqual(jumped.moves.map(\.san), ["e4", "e5", "Nf3"])
         XCTAssertEqual(jumped.currentIndex, 3)
+
+        // Offline ECO lookup by FEN & timeline
+        let najdorf = "rnbqkb1r/1p2pppp/p2p1n2/8/3NP3/2N5/PPP2PPP/R1BQKB1R w KQkq - 0 6"
+        XCTAssertEqual(ECOOpenings.lookup(fen: najdorf), OpeningInfo(eco: "B90", name: "Sicilian: Najdorf"))
+        let playedNajdorf = try XCTUnwrap(
+            tl.playingUCISequence(["e2e4", "c7c5", "g1f3", "d7d6", "d2d4", "c5d4", "f3d4", "g8f6", "b1c3", "a7a6", "h2h3"])
+        )
+        XCTAssertEqual(ECOOpenings.lookup(timeline: playedNajdorf), OpeningInfo(eco: "B90", name: "Sicilian: Najdorf"))
+
+        // Threat position flips side when not in check, nil when in check
+        XCTAssertEqual(start.threatPosition?.turn, .black)
+        XCTAssertNil(blackChecked.threatPosition)
     }
 
     func testLastMoveTurnDetectorOnHighlightedSquares() {

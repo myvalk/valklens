@@ -20,6 +20,7 @@ public struct ChessboardView: View {
     public let lowConfidenceSquares: Set<Square>
     public let editMode: Bool
     public let showArrows: Bool
+    public let threatMode: Bool
     public let engineLines: [EngineLine]
     public let palette: ValkPalette
     public let onPlayMove: (Square, Square, PieceRole?) -> Void
@@ -42,6 +43,7 @@ public struct ChessboardView: View {
         lowConfidenceSquares: Set<Square> = [],
         editMode: Bool,
         showArrows: Bool,
+        threatMode: Bool = false,
         engineLines: [EngineLine],
         palette: ValkPalette,
         onPlayMove: @escaping (Square, Square, PieceRole?) -> Void,
@@ -53,6 +55,7 @@ public struct ChessboardView: View {
         self.lowConfidenceSquares = lowConfidenceSquares
         self.editMode = editMode
         self.showArrows = showArrows
+        self.threatMode = threatMode
         self.engineLines = engineLines
         self.palette = palette
         self.onPlayMove = onPlayMove
@@ -285,9 +288,10 @@ public struct ChessboardView: View {
             let lines = Array(engineLines.prefix(5))
             guard !lines.isEmpty else { return }
 
-            let probs = lines.map { lineWinProbabilityForMover($0, turn: position.turn) }
+            let evalTurn = threatMode ? position.turn.opposite : position.turn
+            let probs = lines.map { lineWinProbabilityForMover($0, turn: evalTurn) }
             let bestProb = probs.max() ?? 0.5
-            let bronze = Color(hex: 0x8B5E34)
+            let arrowColor = threatMode ? Color(hex: 0xC93838) : Color(hex: 0x8B5E34)
 
             struct StyledArrow {
                 let from: CGPoint
@@ -325,7 +329,7 @@ public struct ChessboardView: View {
                     in: &context,
                     from: arrow.from,
                     to: arrow.to,
-                    color: bronze,
+                    color: arrowColor,
                     opacity: arrow.opacity,
                     strokeWidth: arrow.strokeWidth
                 )
