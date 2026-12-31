@@ -10,6 +10,9 @@ import {
 import {
   START_FEN,
   createTimelineFromFen,
+  fetchLiveChessCloudRound,
+  fetchLiveChessCloudTournament,
+  formatClockSeconds,
   getChessComAnalysisUrl,
   getCurrentFen,
   getFenTurn,
@@ -18,11 +21,19 @@ import {
   getThreatFen,
   loadTimelineFromPgn,
   lookupOpeningForTimeline,
+  parseLiveChessCloudId,
+  parseLiveChessCloudTarget,
+  pickDefaultBroadcastRound,
   playMoveOnTimeline,
   playUciSequenceOnTimeline,
+  pollLiveChessCloudGame,
   setFenTurn,
   timelineToPgn,
   validateAndNormalizeFen,
+  type BroadcastGameSnapshot,
+  type BroadcastPairing,
+  type BroadcastPlayer,
+  type BroadcastTournament,
   type GameTimeline,
   type Orientation,
   type SideColor,
@@ -31,6 +42,7 @@ import type {
   ActionResponse,
   CaptureTabResponse,
   RuntimeMessage,
+  TabUrlResponse,
 } from '../shared/messages';
 import {
   cropDataUrlToBlob,
@@ -59,6 +71,56 @@ import { EnginePanel } from './components/EnginePanel';
 import { FenPgnPanel } from './components/FenPgnPanel';
 import { CropModal } from './components/CropModal';
 import { BoardPicker } from './components/BoardPicker';
+import { BroadcastBar } from './components/BroadcastBar';
+import { BroadcastModal } from './components/BroadcastModal';
+
+function PlayerStrip({
+  side,
+  player,
+  clockSec,
+  clockRunning,
+  result,
+}: {
+  side: SideColor;
+  player: BroadcastPlayer;
+  clockSec?: number;
+  clockRunning: boolean;
+  result?: string;
+}) {
+  const clockText = formatClockSeconds(clockSec);
+  const sideScore =
+    result === '1-0'
+      ? side === 'w'
+        ? '1'
+        : '0'
+      : result === '0-1'
+        ? side === 'b'
+          ? '1'
+          : '0'
+        : result === '½-½'
+          ? '½'
+          : null;
+
+  return (
+    <div className="vl-player-strip">
+      <div className="vl-player-identity">
+        <span className={`vl-player-swatch ${side === 'w' ? 'vl-white' : 'vl-black'}`} />
+        {player.title && <span className="vl-player-title">{player.title}</span>}
+        <span className="vl-player-name" title={player.name}>
+          {player.name}
+        </span>
+      </div>
+      <div className="vl-player-right">
+        {sideScore && <span className="vl-player-score">{sideScore}</span>}
+        {clockText && (
+          <span className={`vl-player-clock ${clockRunning ? 'vl-clock-active' : ''}`}>
+            {clockText}
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
 
 function hasChromeExtensionRuntime(): boolean {
   return Boolean(typeof chrome !== 'undefined' && chrome.runtime?.id && chrome.runtime?.sendMessage);
@@ -132,12 +194,31 @@ export function App() {
     lines: [],
   });
 
+  // Live broadcast follow mode (LiveChessCloud)
+  const [broadcastModalOpen, setBroadcastModalOpen] = useState(false);
+  const [broadcastModalError, setBroadcastModalError] = useState<string | null>(null);
+  const [detectedTabBroadcastId, setDetectedTabBroadcastId] = useState<string | null>(null);
+  const [broadcastTournament, setBroadcastTournament] = useState<BroadcastTournament | null>(null);
+  const [broadcastRound, setBroadcastRound] = useState<number>(1);
+  const [broadcastPairings, setBroadcastPairings] = useState<BroadcastPairing[]>([]);
+  const [broadcastBoard, setBroadcastBoard] = useState<number>(1);
+  const [liveGame, setLiveGame] = useState<BroadcastGameSnapshot | null>(null);
+  const [broadcastLoading, setBroadcastLoading] = useState(false);
+  const [isFollowingLive, setIsFollowingLive] = useState(true);
+  const [unseenLiveMoves, setUnseenLiveMoves] = useState(0);
+
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const stockfishRef = useRef<StockfishController | null>(null);
   const preferredTurnRef = useRef<SideColor>(preferredTurn);
   preferredTurnRef.current = preferredTurn;
   const settingsRef = useRef<ValkLensSettings>(settings);
   settingsRef.current = settings;
+  const broadcastEtagRef = useRef<string | undefined>(undefined);
+  const isFollowingLiveRef = useRef<boolean>(isFollowingLive);
+  isFollowingLiveRef.current = isFollowingLive;
+  const liveMoveCountRef = useRef<number>(0);
+  liveMoveCountRef.current = liveGame?.moveCount ?? 0;
+  const restoredBroadcastRef = useRef<boolean>(false);
 
   const resolvedTheme: 'light' | 'dark' =
     settings.theme === 'system' ? (systemDark ? 'dark' : 'light') : settings.theme;
@@ -162,6 +243,247 @@ export function App() {
     return () => document.removeEventListener('visibilitychange', onVisibilityChange);
   }, []);
 
+  // Detect if the active Chrome tab is already on LiveChessCloud
+  const refreshDetectedTabBroadcast = useCallback(async () => {
+    if (!hasExtensionApi) return;
+    try {
+      const res = (await chrome.runtime.sendMessage({
+        type: 'VALKLENS_GET_TAB_URL',
+        tabId: panelTabId ?? undefined,
+      } satisfies RuntimeMessage)) as TabUrlResponse;
+      if (res?.ok && res.url && res.url.toLowerCase().includes('livechesscloud.com')) {
+        setDetectedTabBroadcastId(parseLiveChessCloudId(res.url));
+      } else {
+        setDetectedTabBroadcastId(null);
+      }
+    } catch {
+      setDetectedTabBroadcastId(null);
+    }
+  }, [hasExtensionApi, panelTabId]);
+
+  useEffect(() => {
+    void refreshDetectedTabBroadcast();
+  }, [refreshDetectedTabBroadcast]);
+
+  const exitBroadcast = useCallback(() => {
+    broadcastEtagRef.current = undefined;
+    setBroadcastTournament(null);
+    setBroadcastPairings([]);
+    setLiveGame(null);
+    setIsFollowingLive(true);
+    setUnseenLiveMoves(0);
+    setBroadcastModalError(null);
+  }, []);
+
+  const connectToBroadcast = useCallback(
+    async (
+      rawInput: string,
+      opts?: { roundNumber?: number; boardNumber?: number }
+    ) => {
+      const parsed = parseLiveChessCloudTarget(rawInput);
+      if (!parsed) {
+        setBroadcastModalError(
+          'Enter a valid LiveChessCloud URL (view.livechesscloud.com/#…) or broadcast UUID.'
+        );
+        return;
+      }
+
+      setBroadcastLoading(true);
+      setBroadcastModalError(null);
+      setBanner(null);
+
+      try {
+        const tournament = await fetchLiveChessCloudTournament(parsed.id);
+        const targetRound =
+          opts?.roundNumber ??
+          parsed.roundNumber ??
+          pickDefaultBroadcastRound(tournament.rounds);
+        const pairings = await fetchLiveChessCloudRound(tournament.id, targetRound);
+        const defaultBoard =
+          pairings.find((p) => p.live)?.boardNumber ??
+          pairings[0]?.boardNumber ??
+          1;
+        const targetBoard =
+          opts?.boardNumber ?? parsed.boardNumber ?? defaultBoard;
+        const pollRes = await pollLiveChessCloudGame(
+          tournament.id,
+          targetRound,
+          targetBoard
+        );
+        const snapshot = pollRes.snapshot;
+        if (!snapshot) {
+          throw new Error('Could not load game moves from broadcast.');
+        }
+
+        broadcastEtagRef.current = snapshot.etag;
+        setBroadcastTournament(tournament);
+        setBroadcastRound(targetRound);
+        setBroadcastPairings(pairings);
+        setBroadcastBoard(targetBoard);
+        setLiveGame(snapshot);
+        setDetectedBoards([]);
+        setSelectedBoardIndex(0);
+        setLowConfidenceSquares([]);
+        setLastSourceDataUrl(null);
+        setTimeline(snapshot.timeline);
+        setScannedBaseFen(START_FEN);
+        setOrientation('white');
+        setEditMode(false);
+        setIsFollowingLive(true);
+        setUnseenLiveMoves(0);
+        setBroadcastModalOpen(false);
+        if (settingsRef.current.autoRunEngine) {
+          setEngineEnabled(true);
+        }
+      } catch (err) {
+        setBroadcastModalError(
+          err instanceof Error ? err.message : 'Failed to connect to broadcast.'
+        );
+      } finally {
+        setBroadcastLoading(false);
+      }
+    },
+    []
+  );
+
+  const handleSelectBroadcastRound = useCallback(
+    async (nextRound: number) => {
+      if (!broadcastTournament) return;
+      setBroadcastLoading(true);
+      try {
+        const pairings = await fetchLiveChessCloudRound(broadcastTournament.id, nextRound);
+        const targetBoard =
+          pairings.find((p) => p.live)?.boardNumber ??
+          pairings[0]?.boardNumber ??
+          1;
+        const pollRes = await pollLiveChessCloudGame(
+          broadcastTournament.id,
+          nextRound,
+          targetBoard
+        );
+        if (pollRes.snapshot) {
+          broadcastEtagRef.current = pollRes.snapshot.etag;
+          setBroadcastRound(nextRound);
+          setBroadcastPairings(pairings);
+          setBroadcastBoard(targetBoard);
+          setLiveGame(pollRes.snapshot);
+          setTimeline(pollRes.snapshot.timeline);
+          setScannedBaseFen(START_FEN);
+          setEditMode(false);
+          setIsFollowingLive(true);
+          setUnseenLiveMoves(0);
+        }
+      } catch (err) {
+        setBanner({
+          kind: 'error',
+          text: err instanceof Error ? err.message : 'Failed to switch round.',
+        });
+      } finally {
+        setBroadcastLoading(false);
+      }
+    },
+    [broadcastTournament]
+  );
+
+  const handleSelectBroadcastBoard = useCallback(
+    async (nextBoard: number) => {
+      if (!broadcastTournament) return;
+      setBroadcastLoading(true);
+      try {
+        const pollRes = await pollLiveChessCloudGame(
+          broadcastTournament.id,
+          broadcastRound,
+          nextBoard
+        );
+        if (pollRes.snapshot) {
+          broadcastEtagRef.current = pollRes.snapshot.etag;
+          setBroadcastBoard(nextBoard);
+          setLiveGame(pollRes.snapshot);
+          setTimeline(pollRes.snapshot.timeline);
+          setScannedBaseFen(START_FEN);
+          setEditMode(false);
+          setIsFollowingLive(true);
+          setUnseenLiveMoves(0);
+        }
+      } catch (err) {
+        setBanner({
+          kind: 'error',
+          text: err instanceof Error ? err.message : 'Failed to load board.',
+        });
+      } finally {
+        setBroadcastLoading(false);
+      }
+    },
+    [broadcastTournament, broadcastRound]
+  );
+
+  const handleJumpToLive = useCallback(() => {
+    if (!liveGame) return;
+    setTimeline(liveGame.timeline);
+    setEditMode(false);
+    setIsFollowingLive(true);
+    setUnseenLiveMoves(0);
+  }, [liveGame]);
+
+  // Poll LiveChessCloud every 3.5s using ETag while the selected game is live and visible
+  useEffect(() => {
+    if (!broadcastTournament || !liveGame?.live || !pageVisible) return;
+
+    const controller = new AbortController();
+    const pollOnce = async () => {
+      try {
+        const res = await pollLiveChessCloudGame(
+          broadcastTournament.id,
+          broadcastRound,
+          broadcastBoard,
+          broadcastEtagRef.current,
+          controller.signal
+        );
+        if (controller.signal.aborted || res.notModified || !res.snapshot) return;
+
+        const snap = res.snapshot;
+        const prevCount = liveMoveCountRef.current;
+        broadcastEtagRef.current = snap.etag;
+        setLiveGame(snap);
+
+        if (isFollowingLiveRef.current) {
+          setTimeline(snap.timeline);
+          if (snap.moveCount > prevCount && settingsRef.current.moveSounds) {
+            playMoveSound(
+              classifySanMoveSound(snap.timeline.moves[snap.moveCount - 1]?.san)
+            );
+          }
+        } else if (snap.moveCount > prevCount) {
+          setUnseenLiveMoves((n) => n + (snap.moveCount - prevCount));
+        }
+
+        // Refresh pairings once if the game just finished so results update
+        if (!snap.live) {
+          void fetchLiveChessCloudRound(
+            broadcastTournament.id,
+            broadcastRound,
+            controller.signal
+          )
+            .then((updated) => {
+              if (!controller.signal.aborted) setBroadcastPairings(updated);
+            })
+            .catch(() => undefined);
+        }
+      } catch {
+        // Transient poll errors are ignored; next tick retries cleanly
+      }
+    };
+
+    const timer = window.setInterval(() => {
+      void pollOnce();
+    }, 3500);
+
+    return () => {
+      window.clearInterval(timer);
+      controller.abort();
+    };
+  }, [broadcastTournament, broadcastRound, broadcastBoard, liveGame?.live, pageVisible]);
+
   // Hydrate per-tab workspace state when Chrome reloads this tab's side panel
   useEffect(() => {
     if (panelTabId === null) {
@@ -182,13 +504,20 @@ export function App() {
         setEditMode(Boolean(saved.editMode));
         setEngineEnabled(Boolean(saved.engineEnabled));
         setThreatMode(Boolean(saved.threatMode));
+        if (saved.broadcastSession && !restoredBroadcastRef.current) {
+          restoredBroadcastRef.current = true;
+          void connectToBroadcast(saved.broadcastSession.id, {
+            roundNumber: saved.broadcastSession.roundNumber,
+            boardNumber: saved.broadcastSession.boardNumber,
+          });
+        }
       }
       setTabHydrated(true);
     });
     return () => {
       cancelled = true;
     };
-  }, [panelTabId]);
+  }, [panelTabId, connectToBroadcast]);
 
   // Persist per-tab workspace state so switching tabs preserves each tab's position
   useEffect(() => {
@@ -204,6 +533,13 @@ export function App() {
       editMode,
       engineEnabled,
       threatMode,
+      broadcastSession: broadcastTournament
+        ? {
+            id: broadcastTournament.id,
+            roundNumber: broadcastRound,
+            boardNumber: broadcastBoard,
+          }
+        : null,
     });
   }, [
     panelTabId,
@@ -218,6 +554,9 @@ export function App() {
     editMode,
     engineEnabled,
     threatMode,
+    broadcastTournament,
+    broadcastRound,
+    broadcastBoard,
   ]);
 
   // Load persisted preferences and warm up ONNX recognizer
@@ -311,6 +650,7 @@ export function App() {
 
   const applyScanResult = useCallback(
     (result: ValkLensScanResult, sourceDataUrl?: string) => {
+      exitBroadcast();
       setTimeline(createTimelineFromFen(result.fen));
       setScannedBaseFen(result.fen);
       setOrientation(result.orientation);
@@ -551,6 +891,7 @@ export function App() {
       }
       if (e.key === 'ArrowLeft') {
         e.preventDefault();
+        if (broadcastTournament) setIsFollowingLive(false);
         setTimeline((t) => {
           if (!t || t.currentIndex === 0) return t;
           if (settingsRef.current.moveSounds) playMoveSound('move');
@@ -568,6 +909,7 @@ export function App() {
         });
       } else if (e.key === 'Home') {
         e.preventDefault();
+        if (broadcastTournament) setIsFollowingLive(false);
         setTimeline((t) => (t ? { ...t, currentIndex: 0 } : t));
       } else if (e.key === 'End') {
         e.preventDefault();
@@ -576,7 +918,17 @@ export function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [timeline, editMode, cropPrompt, currentFen, scannedBaseFen, threatAvailable, threatMode, engineEnabled]);
+  }, [
+    timeline,
+    editMode,
+    cropPrompt,
+    currentFen,
+    scannedBaseFen,
+    threatAvailable,
+    threatMode,
+    engineEnabled,
+    broadcastTournament,
+  ]);
 
   const handleUpdateSettings = (patch: Partial<ValkLensSettings>) => {
     setSettings((prev) => {
@@ -714,6 +1066,7 @@ export function App() {
   const handlePlayMove = useCallback(
     (from: string, to: string, promotion: 'q' | 'r' | 'b' | 'n' = 'q') => {
       setLowConfidenceSquares([]);
+      setIsFollowingLive(false);
       setTimeline((prev) => {
         if (!prev) return prev;
         const next = playMoveOnTimeline(prev, from, to, promotion);
@@ -729,6 +1082,7 @@ export function App() {
   const handlePlayUciLine = useCallback((uciMoves: string[]) => {
     if (uciMoves.length === 0) return;
     setLowConfidenceSquares([]);
+    setIsFollowingLive(false);
     setTimeline((prev) => {
       if (!prev) return prev;
       const next = playUciSequenceOnTimeline(prev, uciMoves);
@@ -741,6 +1095,7 @@ export function App() {
 
   const handleEditFen = useCallback((nextFen: string) => {
     setLowConfidenceSquares([]);
+    setIsFollowingLive(false);
     setTimeline(createTimelineFromFen(nextFen));
   }, []);
 
@@ -749,6 +1104,7 @@ export function App() {
     if (!res.valid || !res.fen) {
       return res.error || 'Invalid FEN string.';
     }
+    exitBroadcast();
     setDetectedBoards([]);
     setSelectedBoardIndex(0);
     setLowConfidenceSquares([]);
@@ -762,6 +1118,7 @@ export function App() {
     if (!res.timeline) {
       return res.error || 'Invalid PGN.';
     }
+    exitBroadcast();
     setDetectedBoards([]);
     setSelectedBoardIndex(0);
     setLowConfidenceSquares([]);
@@ -798,6 +1155,19 @@ export function App() {
     }
   };
 
+  const activePairing = useMemo(
+    () =>
+      broadcastTournament
+        ? (broadcastPairings.find((p) => p.boardNumber === broadcastBoard) ??
+          broadcastPairings[0] ??
+          null)
+        : null,
+    [broadcastTournament, broadcastPairings, broadcastBoard]
+  );
+
+  const topPlayerSide: SideColor = orientation === 'white' ? 'b' : 'w';
+  const bottomPlayerSide: SideColor = orientation === 'white' ? 'w' : 'b';
+
   return (
     <div
       className={`vl-app ${dragOver ? 'vl-drag-over' : ''}`}
@@ -823,10 +1193,16 @@ export function App() {
         scanMode={scanMode}
         scanning={scanning}
         resolvedTheme={resolvedTheme}
+        broadcastActive={Boolean(broadcastTournament)}
         onScan={triggerScan}
         onSelectMode={(mode) => {
           setScanMode(mode);
           handleUpdateSettings({ defaultScanMode: mode });
+        }}
+        onOpenBroadcast={() => {
+          setBroadcastModalError(null);
+          void refreshDetectedTabBroadcast();
+          setBroadcastModalOpen(true);
         }}
         onToggleTheme={() =>
           handleUpdateSettings({ theme: resolvedTheme === 'dark' ? 'light' : 'dark' })
@@ -896,11 +1272,23 @@ export function App() {
         {!timeline || !currentFen ? (
           <EmptyDropzone
             hasExtensionApi={hasExtensionApi}
+            detectedBroadcastId={detectedTabBroadcastId}
+            onFollowDetectedBroadcast={() => {
+              if (detectedTabBroadcastId) {
+                void connectToBroadcast(detectedTabBroadcastId);
+              }
+            }}
+            onOpenBroadcastModal={() => {
+              setBroadcastModalError(null);
+              void refreshDetectedTabBroadcast();
+              setBroadcastModalOpen(true);
+            }}
             onUploadClick={() => fileInputRef.current?.click()}
             onAutoScan={() => triggerScan('auto')}
             onSelectArea={() => triggerScan('select')}
             onCaptureScreen={() => triggerScan('screen')}
             onOpenStartPosition={() => {
+              exitBroadcast();
               setDetectedBoards([]);
               setSelectedBoardIndex(0);
               setLowConfidenceSquares([]);
@@ -911,7 +1299,27 @@ export function App() {
           />
         ) : (
           <>
-            {detectedBoards.length > 1 && (
+            {broadcastTournament && (
+              <BroadcastBar
+                tournament={broadcastTournament}
+                roundNumber={broadcastRound}
+                pairings={broadcastPairings}
+                boardNumber={broadcastBoard}
+                isGameLive={Boolean(liveGame?.live)}
+                gameResult={liveGame?.result ?? activePairing?.result}
+                loading={broadcastLoading}
+                onSelectRound={(r) => void handleSelectBroadcastRound(r)}
+                onSelectBoard={(b) => void handleSelectBroadcastBoard(b)}
+                onChangeBroadcast={() => {
+                  setBroadcastModalError(null);
+                  void refreshDetectedTabBroadcast();
+                  setBroadcastModalOpen(true);
+                }}
+                onExitBroadcast={exitBroadcast}
+              />
+            )}
+
+            {!broadcastTournament && detectedBoards.length > 1 && (
               <BoardPicker
                 boards={detectedBoards}
                 selectedIndex={selectedBoardIndex}
@@ -920,6 +1328,22 @@ export function App() {
             )}
 
             <div className="vl-card">
+              {activePairing && (
+                <PlayerStrip
+                  side={topPlayerSide}
+                  player={
+                    topPlayerSide === 'w' ? activePairing.white : activePairing.black
+                  }
+                  clockSec={
+                    topPlayerSide === 'w'
+                      ? liveGame?.whiteClockSec
+                      : liveGame?.blackClockSec
+                  }
+                  clockRunning={liveGame?.clockRunning === topPlayerSide}
+                  result={liveGame?.result ?? activePairing.result}
+                />
+              )}
+
               <div className="vl-board-row">
                 <EvalBar
                   topLine={displayEngineStatus.lines[0]}
@@ -944,13 +1368,34 @@ export function App() {
                 />
               </div>
 
+              {activePairing && (
+                <PlayerStrip
+                  side={bottomPlayerSide}
+                  player={
+                    bottomPlayerSide === 'w'
+                      ? activePairing.white
+                      : activePairing.black
+                  }
+                  clockSec={
+                    bottomPlayerSide === 'w'
+                      ? liveGame?.whiteClockSec
+                      : liveGame?.blackClockSec
+                  }
+                  clockRunning={liveGame?.clockRunning === bottomPlayerSide}
+                  result={liveGame?.result ?? activePairing.result}
+                />
+              )}
+
               <div className="vl-nav-bar">
                 <div className="vl-nav-group">
                   <button
                     type="button"
                     className="vl-icon-btn"
                     disabled={timeline.currentIndex === 0}
-                    onClick={() => setTimeline({ ...timeline, currentIndex: 0 })}
+                    onClick={() => {
+                      if (broadcastTournament) setIsFollowingLive(false);
+                      setTimeline({ ...timeline, currentIndex: 0 });
+                    }}
                     title="First position"
                   >
                     <ChevronFirst size={16} />
@@ -959,12 +1404,14 @@ export function App() {
                     type="button"
                     className="vl-icon-btn"
                     disabled={timeline.currentIndex === 0}
-                    onClick={() =>
+                    onClick={() => {
+                      if (broadcastTournament) setIsFollowingLive(false);
+                      if (settingsRef.current.moveSounds) playMoveSound('move');
                       setTimeline({
                         ...timeline,
                         currentIndex: Math.max(0, timeline.currentIndex - 1),
-                      })
-                    }
+                      });
+                    }}
                     title="Previous move"
                   >
                     <ChevronLeft size={16} />
@@ -973,12 +1420,16 @@ export function App() {
                     type="button"
                     className="vl-icon-btn"
                     disabled={timeline.currentIndex >= timeline.moves.length}
-                    onClick={() =>
+                    onClick={() => {
+                      const nextIdx = Math.min(timeline.moves.length, timeline.currentIndex + 1);
+                      if (settingsRef.current.moveSounds) {
+                        playMoveSound(classifySanMoveSound(timeline.moves[nextIdx - 1]?.san));
+                      }
                       setTimeline({
                         ...timeline,
-                        currentIndex: Math.min(timeline.moves.length, timeline.currentIndex + 1),
-                      })
-                    }
+                        currentIndex: nextIdx,
+                      });
+                    }}
                     title="Next move"
                   >
                     <ChevronRight size={16} />
@@ -1001,14 +1452,32 @@ export function App() {
                         ? 'Editor'
                         : 'Analysis'}
                   </span>
-                  {opening && (
-                    <span
-                      className="vl-opening-badge"
-                      title={`${opening.eco} · ${opening.name}`}
+                  {broadcastTournament && liveGame && !isFollowingLive ? (
+                    <button
+                      type="button"
+                      className="vl-jump-live-btn"
+                      onClick={handleJumpToLive}
+                      title="Return to latest broadcast move"
                     >
-                      <span className="vl-opening-eco">{opening.eco}</span>
-                      <span className="vl-opening-name">{opening.name}</span>
-                    </span>
+                      {liveGame.live && <span className="vl-live-dot" />}
+                      <span>
+                        {liveGame.live
+                          ? unseenLiveMoves > 0
+                            ? `Live (+${unseenLiveMoves})`
+                            : 'Jump to live'
+                          : 'Back to game'}
+                      </span>
+                    </button>
+                  ) : (
+                    opening && (
+                      <span
+                        className="vl-opening-badge"
+                        title={`${opening.eco} · ${opening.name}`}
+                      >
+                        <span className="vl-opening-eco">{opening.eco}</span>
+                        <span className="vl-opening-name">{opening.name}</span>
+                      </span>
+                    )
                   )}
                 </div>
 
@@ -1080,6 +1549,21 @@ export function App() {
             <ExternalLink size={12} />
           </button>
         </footer>
+      )}
+
+      {broadcastModalOpen && (
+        <BroadcastModal
+          detectedBroadcastId={detectedTabBroadcastId}
+          initialValue={
+            broadcastTournament
+              ? `https://view.livechesscloud.com/#${broadcastTournament.id}`
+              : undefined
+          }
+          loading={broadcastLoading}
+          error={broadcastModalError}
+          onConnect={(input) => void connectToBroadcast(input)}
+          onClose={() => setBroadcastModalOpen(false)}
+        />
       )}
 
       {cropPrompt && (

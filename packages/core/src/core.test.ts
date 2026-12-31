@@ -3,6 +3,7 @@ import {
   START_FEN,
   createTimelineFromFen,
   fenToPieceMap,
+  formatClockSeconds,
   getChessComAnalysisUrl,
   getCurrentFen,
   getInCheckColor,
@@ -17,6 +18,11 @@ import {
   lookupOpening,
   lookupOpeningForTimeline,
   normalizeFen,
+  parseLiveChessCloudGame,
+  parseLiveChessCloudId,
+  parseLiveChessCloudMoveToken,
+  parseLiveChessCloudTarget,
+  pickDefaultBroadcastRound,
   pieceMapToFen,
   playMoveOnTimeline,
   playUciSequenceOnTimeline,
@@ -151,6 +157,56 @@ describe('@valklens/core PGN & timeline', () => {
     // Threat FEN flips side-to-move when not in check, and returns null when in check
     expect(getThreatFen(START_FEN)).toBe('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR b KQkq - 0 1');
     expect(getThreatFen('6R1/8/p3K1kp/8/6p1/P7/7P/8 b - - 0 1')).toBeNull();
+  });
+
+  it('parses LiveChessCloud URLs, move tokens, clocks, and game JSON snapshots', () => {
+    const id = 'f5bf832b-b332-4044-873e-5a41b043128f';
+    expect(parseLiveChessCloudId(`https://view.livechesscloud.com/#${id}`)).toBe(id);
+    expect(parseLiveChessCloudId(id.toUpperCase())).toBe(id);
+    expect(parseLiveChessCloudId('not-a-broadcast')).toBeNull();
+
+    expect(
+      parseLiveChessCloudTarget(
+        `https://1.pool.livechesscloud.com/get/${id}/round-4/game-3.json?poll`
+      )
+    ).toEqual({ provider: 'livechesscloud', id, roundNumber: 4, boardNumber: 3 });
+
+    expect(parseLiveChessCloudMoveToken('d4 3300+3')).toEqual({
+      san: 'd4',
+      remainingSec: 3300,
+      spentSec: 3,
+    });
+    expect(parseLiveChessCloudMoveToken('Rb6 +148')).toEqual({
+      san: 'Rb6',
+      spentSec: 148,
+    });
+    expect(formatClockSeconds(3300)).toBe('55:00');
+    expect(formatClockSeconds(3665)).toBe('1:01:05');
+
+    expect(
+      pickDefaultBroadcastRound([
+        { roundNumber: 1, gameCount: 8, liveCount: 0 },
+        { roundNumber: 2, gameCount: 8, liveCount: 3 },
+        { roundNumber: 3, gameCount: 0, liveCount: 0 },
+      ])
+    ).toBe(2);
+
+    const snap = parseLiveChessCloudGame(
+      {
+        live: true,
+        result: 'ONGOING',
+        moves: ['d4 3300+3', 'Nf6 3289+16', 'c4 3295+5'],
+      },
+      'etag-1'
+    );
+    expect(snap.live).toBe(true);
+    expect(snap.result).toBeUndefined();
+    expect(snap.moveCount).toBe(3);
+    expect(snap.whiteClockSec).toBe(3295);
+    expect(snap.blackClockSec).toBe(3289);
+    expect(snap.clockRunning).toBe('b');
+    expect(snap.timeline.moves.map((m) => m.san)).toEqual(['d4', 'Nf6', 'c4']);
+    expect(snap.etag).toBe('etag-1');
   });
 });
 

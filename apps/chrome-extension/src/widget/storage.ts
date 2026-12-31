@@ -16,6 +16,12 @@ export interface ValkLensSettings {
   moveSounds: boolean;
 }
 
+export interface PersistedBroadcastSession {
+  id: string;
+  roundNumber: number;
+  boardNumber: number;
+}
+
 export interface TabWorkspaceState {
   timeline: GameTimeline | null;
   scannedBaseFen: string | null;
@@ -27,6 +33,7 @@ export interface TabWorkspaceState {
   editMode: boolean;
   engineEnabled: boolean;
   threatMode?: boolean;
+  broadcastSession?: PersistedBroadcastSession | null;
 }
 
 export const DEFAULT_SETTINGS: ValkLensSettings = {
