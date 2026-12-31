@@ -87,5 +87,5 @@ jobs:
             echo "No version changes staged."
             exit 0
           fi
-          git commit -m "chore: bump version to ${NEXT_VERSION}"
+          git commit -m "chore: bump version to ${NEXT_VERSION} [skip ci]"
           git push origin "HEAD:${HEAD_REF}"
