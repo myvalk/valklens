@@ -558,6 +558,15 @@ public struct ChessPosition: Equatable, Sendable {
         Set(legalMoves().filter { $0.from == square }.map(\.to))
     }
 
+    public func isPromotionMove(from: Square, to: Square) -> Bool {
+        legalMoves().contains { $0.from == from && $0.to == to && $0.promotion != nil }
+    }
+
+    public var checkedKingSquare: Square? {
+        guard hasBothKings, isInCheck(turn) else { return nil }
+        return kingSquare(for: turn)
+    }
+
     public func applyUnchecked(_ move: ChessMove) -> ChessPosition {
         var next = self
         guard let moving = next.board[move.from.index] else { return next }
@@ -752,6 +761,21 @@ public struct GameTimeline: Equatable, Sendable {
         )
         let nextMoves = prefix + [record]
         return GameTimeline(initialFEN: initialFEN, moves: nextMoves, currentIndex: nextMoves.count)
+    }
+
+    public func playingUCISequence(_ uciMoves: [String]) -> GameTimeline? {
+        guard !uciMoves.isEmpty else { return nil }
+        var next = self
+        var moved = false
+        for uci in uciMoves {
+            guard let move = ChessMove(uci: uci),
+                  let advanced = next.playing(from: move.from, to: move.to, promotion: move.promotion) else {
+                break
+            }
+            next = advanced
+            moved = true
+        }
+        return moved ? next : nil
     }
 
     public func toPGN() -> String {

@@ -15,6 +15,7 @@ public struct ContentView: View {
     @State private var showSettings = false
     @State private var showEngineSettings = false
     @State private var showBoardPicker = false
+    @State private var showFenPgn = false
 
     private var effectiveScheme: ColorScheme {
         vm.themePreference.colorScheme ?? systemScheme
@@ -216,9 +217,14 @@ public struct ContentView: View {
                 turnPillButton(side: .black)
             }
             .padding(2)
-            .background(palette.surfaceContainer)
+            .background(effectiveScheme == .dark ? Color(hex: 0x1B1A17) : palette.surfaceContainer)
             .clipShape(Capsule())
-            .overlay(Capsule().stroke(palette.outlineVariant, lineWidth: 1))
+            .overlay(
+                Capsule().stroke(
+                    effectiveScheme == .dark ? Color(hex: 0x3D3A34) : palette.outlineVariant,
+                    lineWidth: 1
+                )
+            )
             .fixedSize(horizontal: true, vertical: false)
 
             Spacer(minLength: 4)
@@ -266,19 +272,24 @@ public struct ContentView: View {
 
     private func turnPillButton(side: SideColor) -> some View {
         let active = vm.currentTurn == side
+        let isDark = effectiveScheme == .dark
+        let activeFill = isDark ? Color(hex: 0x3D3932) : palette.surfaceLowest
+        let activeBorder = isDark ? palette.tertiary : palette.tertiary.opacity(0.45)
+
         return Button {
             vm.setTurn(side)
         } label: {
             ChessPieceView(piece: BoardPiece(color: side, role: .king))
                 .frame(width: 18, height: 18)
                 .frame(width: 30, height: 26)
-                .background(active ? palette.surfaceLowest : .clear)
+                .background(active ? activeFill : .clear)
                 .clipShape(Capsule())
                 .overlay(
                     Capsule()
-                        .stroke(active ? palette.outlineVariant : .clear, lineWidth: 1)
+                        .stroke(active ? activeBorder : .clear, lineWidth: isDark ? 1.25 : 1)
                 )
-                .opacity(active ? 1.0 : 0.6)
+                .shadow(color: active ? Color.black.opacity(isDark ? 0.35 : 0.12) : .clear, radius: isDark ? 2.5 : 1.5, y: 1)
+                .opacity(active ? 1.0 : (isDark ? 0.45 : 0.5))
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(side.label) to move")
@@ -615,11 +626,12 @@ public struct ContentView: View {
                     position: position,
                     orientation: vm.orientation,
                     lastMove: timeline.lastMove,
+                    lowConfidenceSquares: vm.lowConfidenceSquares,
                     editMode: vm.editMode,
                     showArrows: vm.showBestMoveArrows && vm.engineEnabled,
                     engineLines: vm.stockfish.lines,
                     palette: palette,
-                    onPlayMove: { from, to in vm.playMove(from: from, to: to) },
+                    onPlayMove: { from, to, promo in vm.playMove(from: from, to: to, promotion: promo) },
                     onEditPosition: { edited in vm.applyEditedPosition(edited) }
                 )
             }
@@ -750,36 +762,78 @@ public struct ContentView: View {
                     .font(ValkFont.sans(12))
                     .foregroundStyle(palette.error)
             } else if vm.engineEnabled, !vm.stockfish.lines.isEmpty {
+                let startPos = ChessPosition.parse(fen: fen)
+                let startTurn = startPos?.turn ?? .white
+                let startMoveNum = startPos?.fullmoveNumber ?? 1
+
                 VStack(spacing: 5) {
                     ForEach(vm.stockfish.lines) { line in
-                        let san = GameTimeline.uciLineToSAN(fen: fen, uciMoves: line.pv, maxMoves: 7)
-                        Button {
-                            if let first = line.pv.first {
-                                vm.playUCIMove(first)
+                        let sanMoves = GameTimeline.uciLineToSAN(fen: fen, uciMoves: line.pv, maxMoves: 7)
+                        let tokens: [(idx: Int, prefix: String, san: String)] = {
+                            var moveNum = startMoveNum
+                            var turn = startTurn
+                            return sanMoves.enumerated().map { idx, san in
+                                var prefix = ""
+                                if turn == .white {
+                                    prefix = "\(moveNum)."
+                                    turn = .black
+                                } else {
+                                    if idx == 0 { prefix = "\(moveNum)…" }
+                                    moveNum += 1
+                                    turn = .white
+                                }
+                                return (idx, prefix, san)
                             }
-                        } label: {
-                            HStack(spacing: 8) {
+                        }()
+
+                        HStack(spacing: 6) {
+                            Button {
+                                if let first = line.pv.first {
+                                    vm.playUCILine([first])
+                                }
+                            } label: {
                                 Text(line.formattedScore)
                                     .font(ValkFont.mono(11.5))
                                     .foregroundStyle(palette.tertiary)
                                     .frame(width: 44, alignment: .leading)
-                                Text(san.joined(separator: " "))
-                                    .font(ValkFont.mono(11.5))
-                                    .foregroundStyle(palette.onSurface)
-                                    .lineLimit(1)
-                                    .truncationMode(.tail)
-                                Spacer(minLength: 0)
+                                    .padding(.vertical, 3)
                             }
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 6)
-                            .background(palette.surfaceLow)
-                            .clipShape(RoundedRectangle(cornerRadius: 6))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 6)
-                                    .stroke(palette.outlineVariant, lineWidth: 1)
-                            )
+                            .buttonStyle(.plain)
+
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 3) {
+                                    ForEach(tokens, id: \.idx) { tok in
+                                        Button {
+                                            vm.playUCILine(Array(line.pv.prefix(tok.idx + 1)))
+                                        } label: {
+                                            HStack(spacing: 2) {
+                                                if !tok.prefix.isEmpty {
+                                                    Text(tok.prefix)
+                                                        .font(ValkFont.mono(10.5))
+                                                        .foregroundStyle(palette.onSurfaceVariant)
+                                                }
+                                                Text(tok.san)
+                                                    .font(ValkFont.mono(11.5))
+                                                    .foregroundStyle(palette.onSurface)
+                                            }
+                                            .padding(.horizontal, 5)
+                                            .padding(.vertical, 3)
+                                            .background(palette.surfaceContainer.opacity(0.6))
+                                            .clipShape(RoundedRectangle(cornerRadius: 4))
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+                            }
                         }
-                        .buttonStyle(.plain)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .background(palette.surfaceLow)
+                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6)
+                                .stroke(palette.outlineVariant, lineWidth: 1)
+                        )
                     }
                 }
             }
@@ -918,84 +972,152 @@ public struct ContentView: View {
         .padding(.top, 2)
     }
 
-    // MARK: - FEN & PGN Card
+    // MARK: - Collapsible FEN & PGN Card
 
     private var fenPgnCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("FEN")
-                    .font(ValkFont.sans(11, weight: .semibold))
-                    .foregroundStyle(palette.onSurfaceVariant)
-                HStack(spacing: 6) {
-                    TextField("FEN string", text: $vm.fenDraft)
-                        .font(ValkFont.mono(11.5))
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 8)
-                        .background(palette.surfaceLow)
-                        .clipShape(RoundedRectangle(cornerRadius: 6))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 6)
-                                .stroke(palette.outlineVariant, lineWidth: 1)
-                        )
-                    Button("Set FEN") { vm.applyFENDraft() }
-                        .font(ValkFont.sans(12, weight: .semibold))
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 8)
-                        .background(palette.secondaryContainer)
-                        .foregroundStyle(palette.onSecondaryContainer)
-                        .clipShape(RoundedRectangle(cornerRadius: 6))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 6)
-                                .stroke(palette.outlineVariant, lineWidth: 1)
-                        )
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 6) {
+                Button {
+                    withAnimation(.easeOut(duration: 0.16)) {
+                        showFenPgn.toggle()
+                    }
+                } label: {
+                    HStack(spacing: 7) {
+                        Text("FEN / PGN")
+                            .font(ValkFont.sans(12, weight: .semibold))
+                            .foregroundStyle(palette.onSurface)
+                            .fixedSize()
+
+                        Text(vm.currentFEN ?? "")
+                            .font(ValkFont.mono(11))
+                            .foregroundStyle(palette.onSurfaceVariant)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+
+                        Spacer(minLength: 4)
+
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(palette.onSurfaceVariant)
+                            .rotationEffect(.degrees(showFenPgn ? 180 : 0))
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                quickCopyChip(label: "FEN", copied: vm.copiedFEN) {
+                    vm.copyFENToClipboard()
+                }
+                quickCopyChip(label: "PGN", copied: vm.copiedPGN) {
+                    vm.copyPGNToClipboard()
                 }
             }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
 
-            VStack(alignment: .leading, spacing: 4) {
-                Text("PGN")
-                    .font(ValkFont.sans(11, weight: .semibold))
-                    .foregroundStyle(palette.onSurfaceVariant)
-                HStack(alignment: .top, spacing: 6) {
-                    TextEditor(text: $vm.pgnDraft)
-                        .font(ValkFont.mono(11.5))
-                        .scrollContentBackground(.hidden)
-                        .frame(minHeight: 62, maxHeight: 96)
-                        .padding(6)
-                        .background(palette.surfaceLow)
-                        .clipShape(RoundedRectangle(cornerRadius: 6))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 6)
-                                .stroke(palette.outlineVariant, lineWidth: 1)
-                        )
-                    Button("Set PGN") { vm.applyPGNDraft() }
-                        .font(ValkFont.sans(12, weight: .semibold))
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 8)
-                        .background(palette.secondaryContainer)
-                        .foregroundStyle(palette.onSecondaryContainer)
-                        .clipShape(RoundedRectangle(cornerRadius: 6))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 6)
-                                .stroke(palette.outlineVariant, lineWidth: 1)
-                        )
+            if showFenPgn {
+                Rectangle()
+                    .fill(palette.outlineVariant)
+                    .frame(height: 1)
+
+                VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("FEN")
+                            .font(ValkFont.sans(11, weight: .semibold))
+                            .foregroundStyle(palette.onSurfaceVariant)
+                        HStack(spacing: 6) {
+                            TextField("FEN string", text: $vm.fenDraft)
+                                .font(ValkFont.mono(11.5))
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 8)
+                                .background(palette.surfaceLow)
+                                .clipShape(RoundedRectangle(cornerRadius: 6))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 6)
+                                        .stroke(palette.outlineVariant, lineWidth: 1)
+                                )
+                            Button("Set FEN") { vm.applyFENDraft() }
+                                .font(ValkFont.sans(12, weight: .semibold))
+                                .padding(.horizontal, 11)
+                                .padding(.vertical, 8)
+                                .background(palette.secondaryContainer)
+                                .foregroundStyle(palette.onSecondaryContainer)
+                                .clipShape(RoundedRectangle(cornerRadius: 6))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 6)
+                                        .stroke(palette.outlineVariant, lineWidth: 1)
+                                )
+                        }
+                    }
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("PGN")
+                            .font(ValkFont.sans(11, weight: .semibold))
+                            .foregroundStyle(palette.onSurfaceVariant)
+                        HStack(alignment: .top, spacing: 6) {
+                            TextEditor(text: $vm.pgnDraft)
+                                .font(ValkFont.mono(11.5))
+                                .scrollContentBackground(.hidden)
+                                .frame(minHeight: 62, maxHeight: 96)
+                                .padding(6)
+                                .background(palette.surfaceLow)
+                                .clipShape(RoundedRectangle(cornerRadius: 6))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 6)
+                                        .stroke(palette.outlineVariant, lineWidth: 1)
+                                )
+                            Button("Set PGN") { vm.applyPGNDraft() }
+                                .font(ValkFont.sans(12, weight: .semibold))
+                                .padding(.horizontal, 11)
+                                .padding(.vertical, 8)
+                                .background(palette.secondaryContainer)
+                                .foregroundStyle(palette.onSecondaryContainer)
+                                .clipShape(RoundedRectangle(cornerRadius: 6))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 6)
+                                        .stroke(palette.outlineVariant, lineWidth: 1)
+                                )
+                        }
+                    }
+
+                    if let ioError = vm.ioError {
+                        Text(ioError)
+                            .font(ValkFont.sans(12))
+                            .foregroundStyle(palette.error)
+                    }
                 }
-            }
-
-            if let ioError = vm.ioError {
-                Text(ioError)
-                    .font(ValkFont.sans(12))
-                    .foregroundStyle(palette.error)
+                .padding(12)
             }
         }
-        .padding(12)
         .background(palette.surfaceLowest)
         .clipShape(RoundedRectangle(cornerRadius: 8))
         .overlay(
             RoundedRectangle(cornerRadius: 8)
                 .stroke(palette.outlineVariant, lineWidth: 1)
         )
+    }
+
+    private func quickCopyChip(label: String, copied: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 3) {
+                Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                    .font(.system(size: 10.5, weight: .semibold))
+                Text(label)
+                    .font(ValkFont.sans(11, weight: .semibold))
+            }
+            .foregroundStyle(copied ? palette.success : palette.onSurfaceVariant)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 4)
+            .background(palette.surfaceLow)
+            .clipShape(RoundedRectangle(cornerRadius: 5))
+            .overlay(
+                RoundedRectangle(cornerRadius: 5)
+                    .stroke(copied ? palette.success.opacity(0.45) : palette.outlineVariant, lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
     }
 
     // MARK: - Pinned Export Footer

@@ -27,12 +27,14 @@ public final class ValkLensViewModel {
     public var scannedBaseFEN: String?
     public var detectedBoards: [DetectedBoardItem] = []
     public var selectedBoardIndex: Int = 0
+    public var lowConfidenceSquares: Set<Square> = []
     public var orientation: SideColor = .white
     public var preferredTurn: SideColor = .white
     public var editMode = false
     public var isScanning = false
     public var engineEnabled = false
     public var copiedFEN = false
+    public var copiedPGN = false
     public var banner: ScanBanner?
 
     public var fenDraft = ""
@@ -129,6 +131,7 @@ public final class ValkLensViewModel {
         let tl = GameTimeline(initialFEN: ChessPosition.startFEN)
         detectedBoards = []
         selectedBoardIndex = 0
+        lowConfidenceSquares = []
         timeline = tl
         scannedBaseFEN = ChessPosition.startFEN
         orientation = .white
@@ -177,6 +180,7 @@ public final class ValkLensViewModel {
             }
         } else if let str = UIPasteboard.general.string,
                   let parsed = ChessPosition.parse(fen: str) {
+            lowConfidenceSquares = []
             timeline = GameTimeline(initialFEN: parsed.fen)
             scannedBaseFEN = parsed.fen
             editMode = false
@@ -286,6 +290,7 @@ public final class ValkLensViewModel {
         syncDrafts()
 
         if !result.plausible || !result.reliable {
+            lowConfidenceSquares = Set(result.lowConfidenceSquares)
             let confPct = Int(round(result.confidence * 100))
             banner = ScanBanner(
                 kind: .warn,
@@ -295,6 +300,7 @@ public final class ValkLensViewModel {
                 showCropAction: lastSourceImage != nil
             )
         } else {
+            lowConfidenceSquares = []
             banner = nil
         }
 
@@ -331,25 +337,30 @@ public final class ValkLensViewModel {
         syncEngine()
     }
 
-    public func playMove(from: Square, to: Square) {
-        guard let tl = timeline, let next = tl.playing(from: from, to: to) else { return }
+    public func playMove(from: Square, to: Square, promotion: PieceRole? = nil) {
+        guard let tl = timeline, let next = tl.playing(from: from, to: to, promotion: promotion) else { return }
+        lowConfidenceSquares = []
         timeline = next
         syncDrafts()
         syncEngine()
     }
 
     public func playUCIMove(_ uci: String) {
-        guard let move = ChessMove(uci: uci),
-              let tl = timeline,
-              let next = tl.playing(from: move.from, to: move.to, promotion: move.promotion) else {
+        playUCILine([uci])
+    }
+
+    public func playUCILine(_ uciMoves: [String]) {
+        guard let tl = timeline, let next = tl.playingUCISequence(uciMoves) else {
             return
         }
+        lowConfidenceSquares = []
         timeline = next
         syncDrafts()
         syncEngine()
     }
 
     public func applyEditedPosition(_ pos: ChessPosition) {
+        lowConfidenceSquares = []
         timeline = GameTimeline(initialFEN: pos.fen)
         syncDrafts()
         syncEngine()
@@ -380,6 +391,7 @@ public final class ValkLensViewModel {
         banner = nil
         detectedBoards = []
         selectedBoardIndex = 0
+        lowConfidenceSquares = []
         timeline = GameTimeline(initialFEN: parsed.fen)
         syncDrafts()
         syncEngine()
@@ -394,6 +406,7 @@ public final class ValkLensViewModel {
         banner = nil
         detectedBoards = []
         selectedBoardIndex = 0
+        lowConfidenceSquares = []
         timeline = loaded
         syncDrafts()
         syncEngine()
@@ -406,6 +419,16 @@ public final class ValkLensViewModel {
         Task {
             try? await Task.sleep(for: .seconds(1.4))
             copiedFEN = false
+        }
+    }
+
+    public func copyPGNToClipboard() {
+        guard let pgn = timeline?.toPGN(), !pgn.isEmpty else { return }
+        UIPasteboard.general.string = pgn
+        copiedPGN = true
+        Task {
+            try? await Task.sleep(for: .seconds(1.4))
+            copiedPGN = false
         }
     }
 

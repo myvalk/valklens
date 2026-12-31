@@ -155,6 +155,24 @@ final class ValkLensCoreTests: XCTestCase {
         XCTAssertNotNil(badPawn.engineValidationError)
     }
 
+    func testCheckHighlightPromotionDetectionAndUCISequence() throws {
+        let start = try XCTUnwrap(ChessPosition.parse(fen: ChessPosition.startFEN))
+        XCTAssertNil(start.checkedKingSquare)
+
+        let blackChecked = try XCTUnwrap(ChessPosition.parse(fen: "6R1/8/p3K1kp/8/6p1/P7/7P/8 b - - 0 1"))
+        XCTAssertEqual(blackChecked.checkedKingSquare, Square(algebraic: "g6"))
+
+        let promo = try XCTUnwrap(ChessPosition.parse(fen: "3r4/4P3/8/8/8/8/8/4K2k w - - 0 1"))
+        XCTAssertTrue(promo.isPromotionMove(from: Square(algebraic: "e7")!, to: Square(algebraic: "e8")!))
+        XCTAssertTrue(promo.isPromotionMove(from: Square(algebraic: "e7")!, to: Square(algebraic: "d8")!))
+        XCTAssertFalse(promo.isPromotionMove(from: Square(algebraic: "e1")!, to: Square(algebraic: "e2")!))
+
+        let tl = GameTimeline(initialFEN: ChessPosition.startFEN)
+        let jumped = try XCTUnwrap(tl.playingUCISequence(["e2e4", "e7e5", "g1f3"]))
+        XCTAssertEqual(jumped.moves.map(\.san), ["e4", "e5", "Nf3"])
+        XCTAssertEqual(jumped.currentIndex, 3)
+    }
+
     func testLastMoveTurnDetectorOnHighlightedSquares() {
         let size = 256
         let sq = size / 8

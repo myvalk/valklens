@@ -10,6 +10,8 @@ public struct BoardRecognitionOutput: Sendable {
     public let minConfidence: Float
     public let reliable: Bool
     public let plausible: Bool
+    /// Squares where tile classification confidence was low and should be verified.
+    public let lowConfidenceSquares: [Square]
     /// Normalized [0..1] bounding box in top-left image coordinates for thumbnail cropping.
     public let normalizedRect: CGRect
     public let elapsedMs: Int
@@ -57,6 +59,43 @@ public final class ChessTileRecognizer: @unchecked Sendable {
             return model
         }
         throw RecognizerError.modelNotFound
+    }
+
+    private static func extractLowConfidenceSquares(
+        confidences: [Float],
+        orientation: SideColor,
+        plausible: Bool
+    ) -> [Square] {
+        func toSquare(_ idx: Int) -> Square? {
+            let r = idx / 8
+            let f = idx % 8
+            let mappedFile = orientation == .black ? 7 - f : f
+            let mappedRank = orientation == .black ? 7 - r : r
+            return Square(file: mappedFile, rank: mappedRank)
+        }
+
+        let belowFloor: [(sq: Square, conf: Float)] = confidences.prefix(64).enumerated().compactMap { idx, conf in
+            guard conf < ChessboardDetector.confidenceFloor, let sq = toSquare(idx) else { return nil }
+            return (sq, conf)
+        }
+        if !belowFloor.isEmpty {
+            return belowFloor
+                .sorted { $0.conf < $1.conf }
+                .prefix(6)
+                .map(\.sq)
+        }
+
+        if !plausible {
+            return confidences.prefix(64).enumerated().compactMap { idx, conf -> (Square, Float)? in
+                guard conf < 0.95, let sq = toSquare(idx) else { return nil }
+                return (sq, conf)
+            }
+            .sorted { $0.1 < $1.1 }
+            .prefix(2)
+            .map(\.0)
+        }
+
+        return []
     }
 
     public func warmUp() {
@@ -215,6 +254,12 @@ public final class ChessTileRecognizer: @unchecked Sendable {
                 maskWorking(bestBox, margin: 6)
             }
 
+            let lowConfidenceSquares = Self.extractLowConfidenceSquares(
+                confidences: bestRead.confidences,
+                orientation: resolved.orientation,
+                plausible: plausible
+            )
+
             results.append(BoardRecognitionOutput(
                 placement: resolved.placement,
                 fen: fullFEN,
@@ -223,6 +268,7 @@ public final class ChessTileRecognizer: @unchecked Sendable {
                 minConfidence: bestRead.minConfidence,
                 reliable: reliable,
                 plausible: plausible,
+                lowConfidenceSquares: lowConfidenceSquares,
                 normalizedRect: CGRect(x: nx, y: ny, width: nw, height: nh),
                 elapsedMs: elapsedMs
             ))
