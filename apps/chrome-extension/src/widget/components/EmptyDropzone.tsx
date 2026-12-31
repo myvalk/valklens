@@ -1,7 +1,10 @@
-import { Crop, Grid2x2, Monitor, ScanSearch, Upload } from 'lucide-react';
+import { Crop, Grid2x2, Monitor, Radio, ScanSearch, Upload } from 'lucide-react';
 
 interface EmptyDropzoneProps {
   hasExtensionApi: boolean;
+  detectedBroadcastId: string | null;
+  onFollowDetectedBroadcast: () => void;
+  onOpenBroadcastModal: () => void;
   onUploadClick: () => void;
   onAutoScan: () => void;
   onSelectArea: () => void;
@@ -11,6 +14,9 @@ interface EmptyDropzoneProps {
 
 export function EmptyDropzone({
   hasExtensionApi,
+  detectedBroadcastId,
+  onFollowDetectedBroadcast,
+  onOpenBroadcastModal,
   onUploadClick,
   onAutoScan,
   onSelectArea,
@@ -22,9 +28,23 @@ export function EmptyDropzone({
       <div className="vl-empty-hero">
         <h1 className="vl-empty-heading">Scan a chessboard</h1>
         <p className="vl-empty-copy">
-          Capture from your active tab, any screen or app window, or drop a screenshot to convert into FEN.
+          Capture from your active tab, follow a LiveChessCloud broadcast, or drop a screenshot to convert into FEN.
         </p>
       </div>
+
+      {detectedBroadcastId && (
+        <button
+          type="button"
+          className="vl-detected-broadcast-pill"
+          onClick={onFollowDetectedBroadcast}
+        >
+          <span className="vl-live-dot" />
+          <span className="vl-detected-broadcast-text">
+            LiveChessCloud broadcast detected on this tab
+          </span>
+          <span className="vl-detected-broadcast-cta">Follow</span>
+        </button>
+      )}
 
       <div className="vl-capture-grid">
         {hasExtensionApi ? (
@@ -93,10 +113,16 @@ export function EmptyDropzone({
         </div>
       </div>
 
-      <button type="button" className="vl-btn" onClick={onOpenStartPosition}>
-        <Grid2x2 size={14} />
-        Open board editor
-      </button>
+      <div className="vl-empty-footer-actions">
+        <button type="button" className="vl-btn" onClick={onOpenBroadcastModal}>
+          <Radio size={14} />
+          Live broadcast
+        </button>
+        <button type="button" className="vl-btn" onClick={onOpenStartPosition}>
+          <Grid2x2 size={14} />
+          Board editor
+        </button>
+      </div>
     </div>
   );
 }

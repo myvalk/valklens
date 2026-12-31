@@ -4,9 +4,12 @@
 
 :root,
 [data-theme='light'] {
+  color-scheme: light;
   --vl-font-display: 'Fraunces', Georgia, 'Times New Roman', serif;
   --vl-font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --vl-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --vl-shadow-float: 0 12px 32px rgba(20, 19, 17, 0.22);
 
   --vl-primary: #1c1b19;
   --vl-on-primary: #ffffff;
@@ -52,6 +55,8 @@
 }
 
 [data-theme='dark'] {
+  color-scheme: dark;
+  --vl-shadow-float: 0 14px 36px rgba(0, 0, 0, 0.5);
   --vl-primary: #ebe8e1;
   --vl-on-primary: #1c1b19;
   --vl-primary-container: #383632;
@@ -277,6 +282,12 @@ body,
   margin-left: auto;
   font-size: 10.5px;
   color: var(--vl-on-surface-variant);
+}
+
+.vl-dropdown-divider {
+  height: 1px;
+  background: var(--vl-outline-variant);
+  margin: 4px 6px;
 }
 
 /* Sub-Toolbar */
@@ -648,10 +659,446 @@ body,
   opacity: 0.9;
 }
 
+.vl-empty-footer-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+/* Live Broadcast Follow Mode */
+.vl-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: var(--vl-radius-full);
+  background: #2f9e5b;
+  flex-shrink: 0;
+  box-shadow: 0 0 0 0 rgba(47, 158, 91, 0.55);
+  animation: vl-live-pulse 1.8s ease-out infinite;
+}
+
+@keyframes vl-live-pulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(47, 158, 91, 0.55);
+  }
+  70% {
+    box-shadow: 0 0 0 5px rgba(47, 158, 91, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(47, 158, 91, 0);
+  }
+}
+
+.vl-detected-broadcast-pill {
+  width: 100%;
+  border: 1px solid color-mix(in srgb, var(--vl-success) 40%, var(--vl-outline-variant));
+  background: color-mix(in srgb, var(--vl-success) 10%, var(--vl-surface-lowest));
+  color: var(--vl-on-surface);
+  border-radius: var(--vl-radius-md);
+  padding: 8px 10px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+  font-family: var(--vl-font-sans);
+  font-size: 12px;
+  transition: border-color var(--vl-ease), background var(--vl-ease);
+}
+
+.vl-detected-broadcast-pill:hover:not(:disabled) {
+  border-color: var(--vl-success);
+}
+
+.vl-detected-broadcast-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vl-detected-broadcast-cta {
+  font-weight: 600;
+  font-size: 11.5px;
+  color: var(--vl-success);
+  flex-shrink: 0;
+}
+
+.vl-broadcast-bar {
+  overflow: visible;
+  position: relative;
+  z-index: 30;
+  padding: 7px 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.vl-broadcast-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.vl-broadcast-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.vl-broadcast-head-toggle {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  margin: 0;
+  text-align: left;
+  cursor: pointer;
+  font-family: var(--vl-font-sans);
+}
+
+.vl-broadcast-collapsed-tag {
+  font-family: var(--vl-font-mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--vl-tertiary);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.vl-broadcast-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--vl-font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: var(--vl-radius-full);
+  background: var(--vl-surface-container);
+  color: var(--vl-on-surface-variant);
+  border: 1px solid var(--vl-outline-variant);
+  flex-shrink: 0;
+}
+
+.vl-broadcast-status.vl-is-live {
+  background: rgba(47, 158, 91, 0.14);
+  color: var(--vl-success);
+  border-color: rgba(47, 158, 91, 0.4);
+}
+
+.vl-broadcast-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--vl-on-surface);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vl-broadcast-tc {
+  font-family: var(--vl-font-mono);
+  font-size: 10.5px;
+  color: var(--vl-on-surface-variant);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.vl-broadcast-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.vl-sm-icon-btn {
+  width: 24px;
+  height: 24px;
+}
+
+.vl-spin-icon {
+  color: var(--vl-tertiary);
+  animation: vl-spin 900ms linear infinite;
+  margin-right: 2px;
+}
+
+.vl-broadcast-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.vl-round-select {
+  height: 28px;
+  padding: 0 7px;
+  border: 1px solid var(--vl-outline-variant);
+  border-radius: var(--vl-radius-default);
+  background: var(--vl-surface-low);
+  color: var(--vl-on-surface);
+  font-family: var(--vl-font-mono);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.vl-board-select-wrap {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+
+.vl-board-select-trigger {
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--vl-outline-variant);
+  border-radius: var(--vl-radius-default);
+  background: var(--vl-surface-low);
+  color: var(--vl-on-surface);
+  font-family: var(--vl-font-sans);
+  font-size: 11.5px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  text-align: left;
+  transition: border-color var(--vl-ease);
+}
+
+.vl-board-select-trigger:hover,
+.vl-board-select-trigger.vl-open {
+  border-color: var(--vl-tertiary);
+}
+
+.vl-board-select-num {
+  font-family: var(--vl-font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--vl-tertiary);
+  flex-shrink: 0;
+}
+
+.vl-board-select-players {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 500;
+}
+
+.vl-pairing-menu {
+  max-height: 260px;
+}
+
+.vl-pairing-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 7px;
+  margin-bottom: 3px;
+  border: 1px solid var(--vl-outline-variant);
+  border-radius: var(--vl-radius-default);
+  background: var(--vl-surface-low);
+}
+
+.vl-pairing-search-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--vl-on-surface);
+  font-family: var(--vl-font-sans);
+  font-size: 11.5px;
+  outline: none;
+}
+
+.vl-pairing-item {
+  width: 100%;
+  border: 1px solid transparent;
+  background: transparent;
+  border-radius: var(--vl-radius-default);
+  padding: 6px 8px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+  text-align: left;
+  color: var(--vl-on-surface);
+  font-family: var(--vl-font-sans);
+  font-size: 11.5px;
+}
+
+.vl-pairing-item:hover {
+  background: var(--vl-surface-low);
+}
+
+.vl-pairing-item.vl-active {
+  background: var(--vl-tertiary-container);
+  border-color: color-mix(in srgb, var(--vl-tertiary) 45%, transparent);
+}
+
+.vl-pairing-num {
+  font-family: var(--vl-font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--vl-tertiary);
+  min-width: 34px;
+  flex-shrink: 0;
+}
+
+.vl-pairing-names {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vl-pairing-tail {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.vl-pairing-result {
+  font-family: var(--vl-font-mono);
+  font-size: 10.5px;
+  color: var(--vl-on-surface-variant);
+  flex-shrink: 0;
+}
+
+.vl-pairing-empty {
+  padding: 10px;
+  text-align: center;
+  font-size: 11.5px;
+  color: var(--vl-on-surface-variant);
+}
+
+/* Player Name & Clock Strips inside Board Card */
+.vl-player-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 10px;
+  background: var(--vl-surface-low);
+  font-size: 12px;
+}
+
+.vl-player-strip:first-child {
+  border-bottom: 1px solid var(--vl-outline-variant);
+}
+
+.vl-player-strip:not(:first-child) {
+  border-top: 1px solid var(--vl-outline-variant);
+}
+
+.vl-player-identity {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.vl-player-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  border: 1px solid var(--vl-outline);
+  flex-shrink: 0;
+}
+
+.vl-player-swatch.vl-white {
+  background: #faf9f5;
+}
+
+.vl-player-swatch.vl-black {
+  background: #1c1b19;
+}
+
+.vl-player-title {
+  font-family: var(--vl-font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--vl-tertiary);
+  flex-shrink: 0;
+}
+
+.vl-player-name {
+  font-weight: 600;
+  color: var(--vl-on-surface);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vl-player-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.vl-player-score {
+  font-family: var(--vl-font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--vl-on-surface-variant);
+}
+
+.vl-player-clock {
+  font-family: var(--vl-font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11.5px;
+  font-weight: 500;
+  padding: 2px 6px;
+  border-radius: var(--vl-radius-sm);
+  background: var(--vl-surface-container);
+  color: var(--vl-on-surface-variant);
+  border: 1px solid var(--vl-outline-variant);
+}
+
+.vl-player-clock.vl-clock-active {
+  background: var(--vl-primary);
+  color: var(--vl-on-primary);
+  border-color: var(--vl-primary);
+}
+
+.vl-jump-live-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: 8px;
+  padding: 2px 8px;
+  border-radius: var(--vl-radius-full);
+  border: 1px solid rgba(47, 158, 91, 0.45);
+  background: rgba(47, 158, 91, 0.14);
+  color: var(--vl-success);
+  font-family: var(--vl-font-sans);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background var(--vl-ease), border-color var(--vl-ease);
+}
+
+.vl-jump-live-btn:hover {
+  background: rgba(47, 158, 91, 0.22);
+  border-color: var(--vl-success);
+}
+
 /* Multi-Board Visual Thumbnail Dropdown */
 .vl-board-picker {
   flex-shrink: 0;
   position: relative;
+  z-index: 30;
 }
 
 .vl-board-picker-trigger {
@@ -1674,9 +2121,9 @@ body,
 
 /* Crop Modal for Screen Capture / Multi-board images */
 .vl-modal-backdrop {
-  position: absolute;
+  position: fixed;
   inset: 0;
-  z-index: 45;
+  z-index: 80;
   background: rgba(20, 19, 17, 0.72);
   display: flex;
   flex-direction: column;
@@ -1690,9 +2137,46 @@ body,
   background: var(--vl-surface-lowest);
   border: 1px solid var(--vl-outline-variant);
   border-radius: var(--vl-radius-md);
+  box-shadow: var(--vl-shadow-float);
   display: flex;
   flex-direction: column;
   overflow: hidden;
+}
+
+.vl-modal-card.vl-broadcast-modal {
+  flex: 0 0 auto;
+  margin: auto 0;
+}
+
+.vl-broadcast-modal-body {
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.vl-broadcast-modal-copy {
+  margin: 0;
+  font-size: 12px;
+  color: var(--vl-on-surface-variant);
+  line-height: 1.45;
+}
+
+.vl-broadcast-modal-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.vl-btn-danger-ghost {
+  color: var(--vl-error);
+  border-color: color-mix(in srgb, var(--vl-error) 35%, var(--vl-outline-variant));
+}
+
+.vl-btn-danger-ghost:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--vl-error) 10%, var(--vl-surface-lowest));
+  border-color: var(--vl-error);
 }
 
 .vl-modal-head {

@@ -4,6 +4,7 @@ import {
   Crop,
   Monitor,
   Moon,
+  Radio,
   ScanSearch,
   Sun,
   Upload,
@@ -15,8 +16,10 @@ interface HeaderBarProps {
   scanMode: ScanMode;
   scanning: boolean;
   resolvedTheme: 'light' | 'dark';
+  broadcastActive: boolean;
   onScan: (mode: ScanMode) => void;
   onSelectMode: (mode: ScanMode) => void;
+  onOpenBroadcast: () => void;
   onToggleTheme: () => void;
 }
 
@@ -32,8 +35,10 @@ export function HeaderBar({
   scanMode,
   scanning,
   resolvedTheme,
+  broadcastActive,
   onScan,
   onSelectMode,
+  onOpenBroadcast,
   onToggleTheme,
 }: HeaderBarProps) {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -181,6 +186,22 @@ export function HeaderBar({
                 <Upload size={14} />
                 <span>Upload image</span>
                 <span className="vl-dropdown-hint">File / ⌘V</span>
+              </button>
+
+              <div className="vl-dropdown-divider" />
+
+              <button
+                type="button"
+                role="menuitem"
+                className={`vl-dropdown-item ${broadcastActive ? 'vl-active' : ''}`}
+                onClick={() => {
+                  setMenuOpen(false);
+                  onOpenBroadcast();
+                }}
+              >
+                <Radio size={14} />
+                <span>Live broadcast</span>
+                <span className="vl-dropdown-hint">LCC</span>
               </button>
             </div>
           )}

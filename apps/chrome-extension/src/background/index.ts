@@ -2,6 +2,7 @@ import type {
   ActionResponse,
   CaptureTabResponse,
   RuntimeMessage,
+  TabUrlResponse,
 } from '../shared/messages';
 
 const TAB_STORAGE_PREFIX = 'valklens_tab_v1_';
@@ -133,6 +134,13 @@ chrome.runtime.onMessage.addListener(
 
     if (message.type === 'VALKLENS_START_SELECT_AREA') {
       void startSelectAreaOnActiveTab(message.tabId).then(sendResponse);
+      return true;
+    }
+
+    if (message.type === 'VALKLENS_GET_TAB_URL') {
+      void resolveTargetTab(message.tabId)
+        .then((tab) => sendResponse({ ok: Boolean(tab?.url), url: tab?.url } satisfies TabUrlResponse))
+        .catch(() => sendResponse({ ok: false } satisfies TabUrlResponse));
       return true;
     }
 
