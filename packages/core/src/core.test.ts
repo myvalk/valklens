@@ -4,12 +4,16 @@ import {
   createTimelineFromFen,
   fenToPieceMap,
   formatClockSeconds,
+  getAvailableCastlingRights,
   getChessComAnalysisUrl,
   getCurrentFen,
+  getFenCastling,
+  getFenEnPassant,
   getInCheckColor,
   getLegalUciMoves,
   getLichessAnalysisUrl,
   getThreatFen,
+  getValidEnPassantSquares,
   hasBothKings,
   inferCastlingRights,
   inferTurnFromLastMove,
@@ -28,8 +32,10 @@ import {
   playUciSequenceOnTimeline,
   resolveCheckTurn,
   rotateFen180,
+  setFenEnPassant,
   setFenTurn,
   timelineToPgn,
+  toggleFenCastlingRight,
   uciLineToSan,
   validateAndNormalizeFen,
   validatePositionForEngine,
@@ -72,6 +78,26 @@ describe('@valklens/core FEN utilities', () => {
     expect(validateAndNormalizeFen('not-a-fen').valid).toBe(false);
     expect(hasBothKings(START_FEN)).toBe(true);
     expect(hasBothKings('8/8/8/8/8/8/8/K7 w - - 0 1')).toBe(false);
+  });
+
+  it('toggles castling rights and computes valid en passant squares', () => {
+    expect(getFenCastling(START_FEN)).toBe('KQkq');
+    expect(getAvailableCastlingRights(START_FEN)).toBe('KQkq');
+
+    const noWk = toggleFenCastlingRight(START_FEN, 'K');
+    expect(getFenCastling(noWk)).toBe('Qkq');
+    expect(getFenCastling(toggleFenCastlingRight(noWk, 'K'))).toBe('KQkq');
+
+    const noRooks = '4k3/8/8/8/8/8/8/4K3 w - - 0 1';
+    expect(getAvailableCastlingRights(noRooks)).toBe('-');
+    expect(getFenCastling(toggleFenCastlingRight(noRooks, 'K'))).toBe('-');
+
+    const epFen = 'rnbqkbnr/ppp1pppp/8/3pP3/8/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2';
+    expect(getValidEnPassantSquares(epFen)).toEqual(['d6']);
+    const withEp = setFenEnPassant(epFen, 'd6');
+    expect(getFenEnPassant(withEp)).toBe('d6');
+    expect(validateAndNormalizeFen(withEp).valid).toBe(true);
+    expect(getFenEnPassant(setFenEnPassant(withEp, '-'))).toBe('-');
   });
 });
 

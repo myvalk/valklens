@@ -5,25 +5,18 @@ import type { Config } from 'chessground/config';
 import type { Key } from 'chessground/types';
 import type { DrawBrush, DrawBrushes, DrawShape } from 'chessground/draw';
 import {
-  EMPTY_FEN,
-  START_FEN,
   fenToPieceMap,
   getFenTurn,
   getInCheckColor,
   getLegalDests,
   isPromotionMove,
   pieceMapToFen,
-  rotateFen180,
   type BoardPiece,
   type Orientation,
   type PieceRole,
 } from '@valklens/core';
 import type { EngineLine } from '../engine/stockfish';
-
-type EditorTool =
-  | { kind: 'move' }
-  | { kind: 'erase' }
-  | { kind: 'piece'; piece: BoardPiece };
+import type { EditorTool } from './BoardEditorPanel';
 
 type PromotionRole = 'q' | 'r' | 'b' | 'n';
 
@@ -39,6 +32,7 @@ interface ChessboardViewProps {
   lastMove?: [string, string];
   lowConfidenceSquares?: string[];
   editMode: boolean;
+  editorTool?: EditorTool;
   showArrows: boolean;
   threatMode?: boolean;
   engineLines: EngineLine[];
@@ -95,30 +89,13 @@ function lineWinProbabilityForMover(line: EngineLine, turn: 'w' | 'b'): number {
   return 1 / (1 + Math.exp(-0.0038 * cp));
 }
 
-const WHITE_PIECES: { role: PieceRole; glyph: string; label: string }[] = [
-  { role: 'king', glyph: '♔', label: 'White King' },
-  { role: 'queen', glyph: '♕', label: 'White Queen' },
-  { role: 'rook', glyph: '♖', label: 'White Rook' },
-  { role: 'bishop', glyph: '♗', label: 'White Bishop' },
-  { role: 'knight', glyph: '♘', label: 'White Knight' },
-  { role: 'pawn', glyph: '♙', label: 'White Pawn' },
-];
-
-const BLACK_PIECES: { role: PieceRole; glyph: string; label: string }[] = [
-  { role: 'king', glyph: '♚', label: 'Black King' },
-  { role: 'queen', glyph: '♛', label: 'Black Queen' },
-  { role: 'rook', glyph: '♜', label: 'Black Rook' },
-  { role: 'bishop', glyph: '♝', label: 'Black Bishop' },
-  { role: 'knight', glyph: '♞', label: 'Black Knight' },
-  { role: 'pawn', glyph: '♟', label: 'Black Pawn' },
-];
-
 export function ChessboardView({
   fen,
   orientation,
   lastMove,
   lowConfidenceSquares,
   editMode,
+  editorTool = { kind: 'move' },
   showArrows,
   threatMode = false,
   engineLines,
@@ -127,7 +104,6 @@ export function ChessboardView({
 }: ChessboardViewProps) {
   const boardElRef = useRef<HTMLDivElement | null>(null);
   const cgRef = useRef<Api | null>(null);
-  const [editorTool, setEditorTool] = useState<EditorTool>({ kind: 'move' });
   const [pendingPromotion, setPendingPromotion] = useState<PendingPromotion | null>(null);
 
   // Keep latest callbacks/props accessible to Chessground event closures
@@ -230,6 +206,21 @@ export function ChessboardView({
           }
           const parts = currentFen.split(' ');
           latestRef.current.onEditFen(pieceMapToFen(map, getFenTurn(currentFen), parts[2]));
+        },
+        change: () => {
+          const { editMode: isEdit, editorTool: tool, fen: currentFen } = latestRef.current;
+          if (!isEdit || tool.kind !== 'move') return;
+          const cg = cgRef.current;
+          if (!cg) return;
+          const map = new Map<string, BoardPiece>();
+          for (const [k, p] of cg.state.pieces.entries()) {
+            map.set(k, { color: p.color, role: p.role as PieceRole });
+          }
+          const parts = currentFen.split(' ');
+          const nextFen = pieceMapToFen(map, getFenTurn(currentFen), parts[2]);
+          if (nextFen.split(' ')[0] !== parts[0]) {
+            latestRef.current.onEditFen(nextFen);
+          }
         },
       },
     });
@@ -398,83 +389,6 @@ export function ChessboardView({
           </div>
         )}
       </div>
-
-      {editMode && (
-        <div className="vl-editor-bar">
-          <div className="vl-palette-row">
-            <button
-              type="button"
-              className={`vl-palette-btn ${editorTool.kind === 'move' ? 'vl-selected' : ''}`}
-              onClick={() => setEditorTool({ kind: 'move' })}
-              title="Drag / move pieces freely"
-            >
-              ✋
-            </button>
-            {WHITE_PIECES.map((p) => (
-              <button
-                key={`w-${p.role}`}
-                type="button"
-                className={`vl-palette-btn ${isSelected('white', p.role) ? 'vl-selected' : ''}`}
-                onClick={() =>
-                  setEditorTool({ kind: 'piece', piece: { color: 'white', role: p.role } })
-                }
-                title={`Place ${p.label}`}
-              >
-                {p.glyph}
-              </button>
-            ))}
-          </div>
-
-          <div className="vl-palette-row">
-            <button
-              type="button"
-              className={`vl-palette-btn ${editorTool.kind === 'erase' ? 'vl-selected' : ''}`}
-              onClick={() => setEditorTool({ kind: 'erase' })}
-              title="Click square to remove piece"
-            >
-              ✕
-            </button>
-            {BLACK_PIECES.map((p) => (
-              <button
-                key={`b-${p.role}`}
-                type="button"
-                className={`vl-palette-btn ${isSelected('black', p.role) ? 'vl-selected' : ''}`}
-                onClick={() =>
-                  setEditorTool({ kind: 'piece', piece: { color: 'black', role: p.role } })
-                }
-                title={`Place ${p.label}`}
-              >
-                {p.glyph}
-              </button>
-            ))}
-          </div>
-
-          <div className="vl-editor-actions">
-            <button
-              type="button"
-              className="vl-mini-btn"
-              onClick={() => onEditFen(START_FEN)}
-            >
-              Start pos
-            </button>
-            <button
-              type="button"
-              className="vl-mini-btn"
-              onClick={() => onEditFen(EMPTY_FEN)}
-            >
-              Clear board
-            </button>
-            <button
-              type="button"
-              className="vl-mini-btn"
-              onClick={() => onEditFen(rotateFen180(fen))}
-              title="Rotate piece placement 180° (fixes inverted Black/White orientation)"
-            >
-              Rotate 180°
-            </button>
-          </div>
-        </div>
-      )}
     </div>
   );
 }
