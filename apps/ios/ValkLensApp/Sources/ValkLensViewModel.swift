@@ -1,9 +1,120 @@
+import AVFoundation
 import Foundation
 import Observation
 import PhotosUI
 import SwiftUI
 import UIKit
 import ValkLensCore
+
+public enum MoveSoundKind {
+    case move
+    case capture
+    case check
+
+    static func from(san: String?) -> MoveSoundKind {
+        guard let san else { return .move }
+        if san.contains("+") || san.contains("#") { return .check }
+        if san.contains("x") { return .capture }
+        return .move
+    }
+}
+
+/// Offline synthesized wood-piece click player using AVAudioPlayer (.ambient respects mute switch).
+@MainActor
+final class MoveSoundPlayer {
+    private var players: [MoveSoundKind: AVAudioPlayer] = [:]
+    private var configuredSession = false
+
+    func play(_ kind: MoveSoundKind) {
+        if !configuredSession {
+            configuredSession = true
+            try? AVAudioSession.sharedInstance().setCategory(.ambient, options: [.mixWithOthers])
+        }
+        let player: AVAudioPlayer
+        if let existing = players[kind] {
+            player = existing
+        } else {
+            let wav = Self.makeWav(for: kind)
+            guard let created = try? AVAudioPlayer(data: wav) else { return }
+            created.volume = 0.85
+            created.prepareToPlay()
+            players[kind] = created
+            player = created
+        }
+        player.currentTime = 0
+        player.play()
+    }
+
+    private static func makeWav(for kind: MoveSoundKind) -> Data {
+        let sampleRate = 44_100
+        let duration: Double = kind == .check ? 0.15 : 0.095
+        let count = Int(Double(sampleRate) * duration)
+        var samples = [Float](repeating: 0, count: count)
+
+        func addWoodTap(startSec: Double, startFreq: Double, peak: Float, durSec: Double) {
+            let startIdx = Int(startSec * Double(sampleRate))
+            let len = Int(durSec * Double(sampleRate))
+            let endFreq = max(55.0, startFreq * 0.42)
+            var phase = 0.0
+            for i in 0..<len {
+                let idx = startIdx + i
+                guard idx >= 0 && idx < count else { continue }
+                let t = Double(i) / Double(sampleRate)
+                let progress = t / durSec
+                let freq = startFreq * pow(endFreq / startFreq, progress)
+                phase += (2.0 * .pi * freq) / Double(sampleRate)
+                // Triangle wave
+                let norm = (phase / (2.0 * .pi)).truncatingRemainder(dividingBy: 1.0)
+                let tri = Float(4.0 * abs(norm - 0.5) - 1.0)
+                let env: Float
+                if t < 0.004 {
+                    env = Float(t / 0.004)
+                } else {
+                    env = Float(exp(-7.5 * (t - 0.004) / durSec))
+                }
+                samples[idx] += tri * peak * env
+            }
+        }
+
+        switch kind {
+        case .move:
+            addWoodTap(startSec: 0.0, startFreq: 260, peak: 0.24, durSec: 0.055)
+        case .capture:
+            addWoodTap(startSec: 0.0, startFreq: 210, peak: 0.28, durSec: 0.05)
+            addWoodTap(startSec: 0.032, startFreq: 340, peak: 0.20, durSec: 0.05)
+        case .check:
+            addWoodTap(startSec: 0.0, startFreq: 280, peak: 0.25, durSec: 0.055)
+            addWoodTap(startSec: 0.045, startFreq: 580, peak: 0.17, durSec: 0.09)
+        }
+
+        var pcm = Data(capacity: 44 + count * 2)
+        let dataSize = UInt32(count * 2)
+        let chunkSize = UInt32(36 + dataSize)
+        func appendLE<T: FixedWidthInteger>(_ v: T) {
+            var le = v.littleEndian
+            withUnsafeBytes(of: &le) { pcm.append(contentsOf: $0) }
+        }
+        pcm.append(contentsOf: "RIFF".utf8)
+        appendLE(chunkSize)
+        pcm.append(contentsOf: "WAVE".utf8)
+        pcm.append(contentsOf: "fmt ".utf8)
+        appendLE(UInt32(16))
+        appendLE(UInt16(1)) // PCM
+        appendLE(UInt16(1)) // Mono
+        appendLE(UInt32(sampleRate))
+        appendLE(UInt32(sampleRate * 2))
+        appendLE(UInt16(2))
+        appendLE(UInt16(16))
+        pcm.append(contentsOf: "data".utf8)
+        appendLE(dataSize)
+
+        for s in samples {
+            let clamped = max(-1.0, min(1.0, s))
+            appendLE(Int16(clamped * 32_767))
+        }
+        return pcm
+    }
+}
 
 public struct ScanBanner: Equatable {
     public enum Kind { case info, warn, error }
@@ -56,6 +167,9 @@ public final class ValkLensViewModel {
     public var showBestMoveArrows: Bool {
         didSet { UserDefaults.standard.set(showBestMoveArrows, forKey: "vl_arrows") }
     }
+    public var moveSounds: Bool {
+        didSet { UserDefaults.standard.set(moveSounds, forKey: "vl_move_sounds") }
+    }
     public var multiPV: Int {
         didSet {
             UserDefaults.standard.set(multiPV, forKey: "vl_multipv")
@@ -83,12 +197,14 @@ public final class ValkLensViewModel {
 
     public let stockfish = StockfishEngineService()
     private let recognizer = ChessTileRecognizer()
+    private let soundPlayer = MoveSoundPlayer()
 
     public init() {
         let d = UserDefaults.standard
         self.themePreference = ThemePreference(rawValue: d.string(forKey: "vl_theme") ?? "") ?? .system
         self.autoRunEngine = d.object(forKey: "vl_auto_engine") as? Bool ?? false
         self.showBestMoveArrows = d.object(forKey: "vl_arrows") as? Bool ?? true
+        self.moveSounds = d.object(forKey: "vl_move_sounds") as? Bool ?? false
         self.multiPV = d.object(forKey: "vl_multipv") as? Int ?? 2
         self.engineDepth = d.object(forKey: "vl_depth") as? Int ?? 16
         self.infiniteAnalysis = d.object(forKey: "vl_infinite") as? Bool ?? false
@@ -379,6 +495,9 @@ public final class ValkLensViewModel {
         guard let tl = timeline, let next = tl.playing(from: from, to: to, promotion: promotion) else { return }
         lowConfidenceSquares = []
         timeline = next
+        if moveSounds {
+            soundPlayer.play(.from(san: next.moves.last?.san))
+        }
         syncDrafts()
         syncEngine()
     }
@@ -393,6 +512,9 @@ public final class ValkLensViewModel {
         }
         lowConfidenceSquares = []
         timeline = next
+        if moveSounds {
+            soundPlayer.play(.from(san: next.moves.last?.san))
+        }
         syncDrafts()
         syncEngine()
     }
@@ -406,8 +528,18 @@ public final class ValkLensViewModel {
 
     public func navigate(to index: Int) {
         guard var tl = timeline else { return }
-        tl.currentIndex = min(max(0, index), tl.moves.count)
+        let clamped = min(max(0, index), tl.moves.count)
+        guard clamped != tl.currentIndex else { return }
+        let steppingForward = clamped > tl.currentIndex
+        tl.currentIndex = clamped
         timeline = tl
+        if moveSounds {
+            if steppingForward && clamped > 0 {
+                soundPlayer.play(.from(san: tl.moves[clamped - 1].san))
+            } else {
+                soundPlayer.play(.move)
+            }
+        }
         syncDrafts()
         syncEngine()
     }

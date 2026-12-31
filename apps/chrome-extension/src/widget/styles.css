@@ -1647,6 +1647,31 @@ body,
   color: var(--vl-on-surface);
 }
 
+.vl-shortcuts-section {
+  border-top: 1px solid var(--vl-outline-variant);
+  padding-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.vl-shortcuts-heading {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--vl-on-surface-variant);
+  letter-spacing: 0.02em;
+}
+
+.vl-shortcuts-grid {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  row-gap: 4px;
+  column-gap: 8px;
+  font-size: 11.5px;
+  color: var(--vl-on-surface);
+}
+
 /* Crop Modal for Screen Capture / Multi-board images */
 .vl-modal-backdrop {
   position: absolute;

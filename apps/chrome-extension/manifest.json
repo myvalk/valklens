@@ -10,12 +10,21 @@
     "128": "icons/icon-128.png"
   },
   "action": {
-    "default_title": "Open ValkLens for this tab",
+    "default_title": "Open ValkLens for this tab (Alt+Shift+V)",
     "default_icon": {
       "16": "icons/icon-16.png",
       "32": "icons/icon-32.png",
       "48": "icons/icon-48.png",
       "128": "icons/icon-128.png"
+    }
+  },
+  "commands": {
+    "_execute_action": {
+      "suggested_key": {
+        "default": "Alt+Shift+V",
+        "mac": "Alt+Shift+V"
+      },
+      "description": "Open ValkLens for the active tab"
     }
   },
   "permissions": ["sidePanel", "activeTab", "scripting", "storage"],

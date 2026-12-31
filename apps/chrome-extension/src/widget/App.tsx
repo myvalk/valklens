@@ -40,6 +40,7 @@ import {
 } from './vision/recognizer';
 import { captureScreenFrame, cropNormalizedRegion } from './vision/capture';
 import { StockfishController, type EngineStatus } from './engine/stockfish';
+import { classifySanMoveSound, playMoveSound } from './sound';
 import {
   DEFAULT_SETTINGS,
   loadSettings,
@@ -481,27 +482,101 @@ export function App() {
     return () => window.removeEventListener('paste', onPaste);
   }, [runImageRecognition]);
 
-  // Keyboard arrow navigation
+  // Panel keyboard shortcuts (arrows, Space=engine, T=threat, F=flip, E=edit, C=copy FEN, R=reset)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (!timeline || editMode || cropPrompt) return;
-      const tag = (e.target as HTMLElement)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      if (!timeline || cropPrompt) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        target?.isContentEditable
+      ) {
+        return;
+      }
+
+      const lower = e.key.toLowerCase();
+      if (lower === 'e') {
+        e.preventDefault();
+        setEditMode((prev) => !prev);
+        return;
+      }
+      if (lower === 'f') {
+        e.preventDefault();
+        setOrientation((o) => (o === 'white' ? 'black' : 'white'));
+        return;
+      }
+      if (lower === 'c' && currentFen) {
+        e.preventDefault();
+        void navigator.clipboard
+          ?.writeText(currentFen)
+          .then(() => {
+            setCopied(true);
+            setTimeout(() => setCopied(false), 1400);
+          })
+          .catch(() => undefined);
+        return;
+      }
+      if (lower === 'r') {
+        e.preventDefault();
+        setTimeline(createTimelineFromFen(scannedBaseFen ?? START_FEN));
+        setEditMode(false);
+        return;
+      }
+
+      if (editMode) return;
+
+      if (e.key === ' ') {
+        // Avoid hijacking Space when focused on a button
+        if (tag === 'BUTTON') return;
+        e.preventDefault();
+        setEngineEnabled((prev) => {
+          const next = !prev;
+          if (!next) setThreatMode(false);
+          return next;
+        });
+        return;
+      }
+      if (lower === 't' && (threatAvailable || threatMode)) {
+        e.preventDefault();
+        setThreatMode((prev) => {
+          const next = !prev;
+          if (next && !engineEnabled) setEngineEnabled(true);
+          return next;
+        });
+        return;
+      }
       if (e.key === 'ArrowLeft') {
         e.preventDefault();
-        setTimeline((t) =>
-          t ? { ...t, currentIndex: Math.max(0, t.currentIndex - 1) } : t
-        );
+        setTimeline((t) => {
+          if (!t || t.currentIndex === 0) return t;
+          if (settingsRef.current.moveSounds) playMoveSound('move');
+          return { ...t, currentIndex: t.currentIndex - 1 };
+        });
       } else if (e.key === 'ArrowRight') {
         e.preventDefault();
-        setTimeline((t) =>
-          t ? { ...t, currentIndex: Math.min(t.moves.length, t.currentIndex + 1) } : t
-        );
+        setTimeline((t) => {
+          if (!t || t.currentIndex >= t.moves.length) return t;
+          const nextIdx = t.currentIndex + 1;
+          if (settingsRef.current.moveSounds) {
+            playMoveSound(classifySanMoveSound(t.moves[nextIdx - 1]?.san));
+          }
+          return { ...t, currentIndex: nextIdx };
+        });
+      } else if (e.key === 'Home') {
+        e.preventDefault();
+        setTimeline((t) => (t ? { ...t, currentIndex: 0 } : t));
+      } else if (e.key === 'End') {
+        e.preventDefault();
+        setTimeline((t) => (t ? { ...t, currentIndex: t.moves.length } : t));
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [timeline, editMode, cropPrompt]);
+  }, [timeline, editMode, cropPrompt, currentFen, scannedBaseFen, threatAvailable, threatMode, engineEnabled]);
 
   const handleUpdateSettings = (patch: Partial<ValkLensSettings>) => {
     setSettings((prev) => {
@@ -641,7 +716,11 @@ export function App() {
       setLowConfidenceSquares([]);
       setTimeline((prev) => {
         if (!prev) return prev;
-        return playMoveOnTimeline(prev, from, to, promotion) ?? prev;
+        const next = playMoveOnTimeline(prev, from, to, promotion);
+        if (next && settingsRef.current.moveSounds) {
+          playMoveSound(classifySanMoveSound(next.moves[next.currentIndex - 1]?.san));
+        }
+        return next ?? prev;
       });
     },
     []
@@ -652,7 +731,11 @@ export function App() {
     setLowConfidenceSquares([]);
     setTimeline((prev) => {
       if (!prev) return prev;
-      return playUciSequenceOnTimeline(prev, uciMoves) ?? prev;
+      const next = playUciSequenceOnTimeline(prev, uciMoves);
+      if (next && settingsRef.current.moveSounds) {
+        playMoveSound(classifySanMoveSound(next.moves[next.currentIndex - 1]?.san));
+      }
+      return next ?? prev;
     });
   }, []);
 

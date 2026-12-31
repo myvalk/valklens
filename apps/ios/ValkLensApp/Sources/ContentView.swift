@@ -242,9 +242,11 @@ public struct ContentView: View {
                 toolbarIcon("arrow.counterclockwise", label: "Reset position") {
                     vm.resetToScanned()
                 }
+                .keyboardShortcut("r", modifiers: .command)
                 toolbarIcon("arrow.up.arrow.down", label: "Flip board") {
                     vm.orientation = vm.orientation.opposite
                 }
+                .keyboardShortcut("f", modifiers: .command)
                 toolbarIcon(
                     vm.copiedFEN ? "checkmark" : "doc.on.doc",
                     label: "Copy FEN",
@@ -256,6 +258,7 @@ public struct ContentView: View {
                     vm.editMode.toggle()
                     vm.syncEngine()
                 }
+                .keyboardShortcut("e", modifiers: .command)
             }
 
             toolbarIcon("gearshape", label: "Preferences") {
@@ -1270,6 +1273,7 @@ public struct ContentView: View {
 
                 Section("General") {
                     Toggle("Auto-run Stockfish after scan", isOn: $vm.autoRunEngine)
+                    Toggle("Move sounds", isOn: $vm.moveSounds)
                 }
 
                 Section("About") {
