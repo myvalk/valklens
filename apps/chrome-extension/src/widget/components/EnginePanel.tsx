@@ -51,12 +51,13 @@ export function EnginePanel({
       <div className="vl-engine-head">
         <div className="vl-engine-meta">
           <span>Stockfish 19</span>
-          {activeThreat && (
-            <span className="vl-threat-pill">Threat</span>
-          )}
           {enabled && (!threatMode || threatAvailable) && (
             <>
-              <span className={`vl-eval-pill ${whiteAdv ? 'vl-white-adv' : ''}`}>
+              <span
+                className={`vl-eval-pill ${
+                  activeThreat ? 'vl-threat-eval' : whiteAdv ? 'vl-white-adv' : ''
+                }`}
+              >
                 {scoreText}
               </span>
               <span className="vl-depth-pill">
@@ -73,7 +74,7 @@ export function EnginePanel({
         <div className="vl-engine-controls">
           <button
             type="button"
-            className={`vl-threat-btn ${threatMode ? 'vl-active' : ''}`}
+            className={`vl-icon-btn vl-threat-icon-btn ${threatMode ? 'vl-active' : ''}`}
             disabled={!threatAvailable && !threatMode}
             onClick={onToggleThreat}
             title={
@@ -83,10 +84,10 @@ export function EnginePanel({
                   ? 'Exit opponent threat mode'
                   : 'Show opponent threat (null-move evaluation)'
             }
+            aria-label={threatMode ? 'Exit opponent threat mode' : 'Show opponent threat'}
             aria-pressed={threatMode}
           >
-            <Crosshair size={12} />
-            <span>Threat</span>
+            <Crosshair size={14} />
           </button>
 
           <button

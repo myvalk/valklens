@@ -722,32 +722,38 @@ public struct ContentView: View {
         let threatAccent = effectiveScheme == .dark ? Color(hex: 0xFF9C94) : Color(hex: 0xC93838)
 
         return VStack(alignment: .leading, spacing: 8) {
-            HStack {
+            HStack(spacing: 8) {
                 HStack(spacing: 6) {
                     Text("Stockfish")
                         .font(ValkFont.sans(13.5, weight: .semibold))
                         .foregroundStyle(palette.onSurface)
-
-                    if activeThreat {
-                        Text("Threat")
-                            .font(ValkFont.sans(10.5, weight: .semibold))
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Color(hex: 0xC93838, opacity: 0.16))
-                            .foregroundStyle(threatAccent)
-                            .clipShape(Capsule())
-                            .overlay(Capsule().stroke(Color(hex: 0xC93838, opacity: 0.35), lineWidth: 1))
-                    }
+                        .lineLimit(1)
+                        .fixedSize()
 
                     if vm.engineEnabled && (!vm.threatMode || vm.threatAvailable) {
                         Text(top?.formattedScore ?? "—")
                             .font(ValkFont.mono(11.5))
+                            .lineLimit(1)
+                            .fixedSize()
                             .padding(.horizontal, 7)
                             .padding(.vertical, 2)
-                            .background(whiteAdv ? Color.white : Color(hex: 0x262522))
-                            .foregroundStyle(whiteAdv ? Color(hex: 0x1C1B19) : Color(hex: 0xF5F4F0))
+                            .background(
+                                activeThreat
+                                    ? Color(hex: 0xC93838, opacity: 0.16)
+                                    : (whiteAdv ? Color.white : Color(hex: 0x262522))
+                            )
+                            .foregroundStyle(
+                                activeThreat
+                                    ? threatAccent
+                                    : (whiteAdv ? Color(hex: 0x1C1B19) : Color(hex: 0xF5F4F0))
+                            )
                             .clipShape(Capsule())
-                            .overlay(Capsule().stroke(palette.outlineVariant, lineWidth: 1))
+                            .overlay(
+                                Capsule().stroke(
+                                    activeThreat ? Color(hex: 0xC93838, opacity: 0.45) : palette.outlineVariant,
+                                    lineWidth: 1
+                                )
+                            )
 
                         Text(
                             vm.stockfish.isRunning
@@ -756,6 +762,8 @@ public struct ContentView: View {
                         )
                         .font(ValkFont.mono(11))
                         .foregroundStyle(palette.onSurfaceVariant)
+                        .lineLimit(1)
+                        .fixedSize()
                     }
                 }
 
@@ -765,22 +773,17 @@ public struct ContentView: View {
                     Button {
                         vm.toggleThreatMode()
                     } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "scope")
-                                .font(.system(size: 11, weight: .semibold))
-                            Text("Threat")
-                                .font(ValkFont.sans(11, weight: .semibold))
-                        }
-                        .padding(.horizontal, 8)
-                        .frame(height: 28)
-                        .background(vm.threatMode ? Color(hex: 0xC93838) : palette.surfaceLow)
-                        .foregroundStyle(vm.threatMode ? Color.white : palette.onSurfaceVariant)
-                        .clipShape(Capsule())
-                        .overlay(
-                            Capsule()
-                                .stroke(vm.threatMode ? Color(hex: 0xC93838) : palette.outlineVariant, lineWidth: 1)
-                        )
-                        .opacity(!vm.threatAvailable && !vm.threatMode ? 0.4 : 1.0)
+                        Image(systemName: "scope")
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .frame(width: 28, height: 28)
+                            .background(vm.threatMode ? Color(hex: 0xC93838) : palette.surfaceLow)
+                            .foregroundStyle(vm.threatMode ? Color.white : palette.onSurfaceVariant)
+                            .clipShape(RoundedRectangle(cornerRadius: 6))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6)
+                                    .stroke(vm.threatMode ? Color(hex: 0xC93838) : palette.outlineVariant, lineWidth: 1)
+                            )
+                            .opacity(!vm.threatAvailable && !vm.threatMode ? 0.4 : 1.0)
                     }
                     .disabled(!vm.threatAvailable && !vm.threatMode)
                     .buttonStyle(.plain)

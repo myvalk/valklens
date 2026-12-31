@@ -1095,55 +1095,22 @@ body,
   gap: 6px;
 }
 
-.vl-threat-btn {
-  border: 1px solid var(--vl-outline-variant);
-  background: var(--vl-surface-low);
-  color: var(--vl-on-surface-variant);
-  font-family: var(--vl-font-sans);
-  font-size: 11px;
-  font-weight: 600;
-  height: 26px;
-  padding: 0 8px;
-  border-radius: var(--vl-radius-full);
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  transition: background var(--vl-ease), color var(--vl-ease), border-color var(--vl-ease), opacity var(--vl-ease);
-}
-
-.vl-threat-btn:hover:not(:disabled) {
-  background: var(--vl-surface-container);
-  color: var(--vl-on-surface);
-  border-color: var(--vl-outline);
-}
-
-.vl-threat-btn:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-
-.vl-threat-btn.vl-active {
+.vl-threat-icon-btn.vl-active {
   background: #c93838;
   border-color: #c93838;
   color: #ffffff;
 }
 
-.vl-threat-pill {
-  font-family: var(--vl-font-sans);
-  font-size: 10.5px;
-  font-weight: 600;
-  padding: 1px 6px;
-  border-radius: var(--vl-radius-full);
+.vl-eval-pill.vl-threat-eval {
   background: rgba(201, 56, 56, 0.14);
   color: #c93838;
-  border: 1px solid rgba(201, 56, 56, 0.35);
+  border-color: rgba(201, 56, 56, 0.4);
 }
 
-[data-theme='dark'] .vl-threat-pill {
+[data-theme='dark'] .vl-eval-pill.vl-threat-eval {
   background: rgba(224, 82, 82, 0.18);
   color: #ff9c94;
-  border-color: rgba(224, 82, 82, 0.4);
+  border-color: rgba(224, 82, 82, 0.42);
 }
 
 .vl-threat-note {
