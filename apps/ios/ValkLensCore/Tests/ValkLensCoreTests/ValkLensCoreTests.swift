@@ -308,4 +308,25 @@ final class ValkLensCoreTests: XCTestCase {
         XCTAssertEqual(snap.clockRunning, .white)
         XCTAssertEqual(snap.etag, "\"v1\"")
     }
+
+    func testCastlingTogglesAndEnPassantHelpers() throws {
+        let start = try XCTUnwrap(ChessPosition.parse(fen: ChessPosition.startFEN))
+        XCTAssertEqual(start.availableCastlingRights, "KQkq")
+
+        let noWK = start.togglingCastlingRight("K")
+        XCTAssertEqual(noWK.castling, "Qkq")
+        XCTAssertEqual(noWK.togglingCastlingRight("K").castling, "KQkq")
+
+        let noRooks = try XCTUnwrap(ChessPosition.parse(fen: "4k3/8/8/8/8/8/8/4K3 w - - 0 1"))
+        XCTAssertEqual(noRooks.availableCastlingRights, "-")
+        XCTAssertEqual(noRooks.togglingCastlingRight("K").castling, "-")
+
+        let epPos = try XCTUnwrap(
+            ChessPosition.parse(fen: "rnbqkbnr/ppp1pppp/8/3pP3/8/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2")
+        )
+        XCTAssertEqual(epPos.validEnPassantSquares.map(\.algebraic), ["d6"])
+        let withEp = epPos.withEnPassant(Square(algebraic: "d6"))
+        XCTAssertEqual(withEp.enPassant?.algebraic, "d6")
+        XCTAssertNil(withEp.withEnPassant(nil).enPassant)
+    }
 }
