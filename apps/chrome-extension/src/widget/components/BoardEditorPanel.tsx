@@ -1,5 +1,5 @@
 import { createElement } from 'react';
-import { Check, Delete, RotateCcw, RotateCw, Trash2 } from 'lucide-react';
+import { Check, Delete, Hand, RotateCcw, RotateCw, Trash2 } from 'lucide-react';
 import {
   EMPTY_FEN,
   START_FEN,
@@ -53,10 +53,10 @@ const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'] as const;
 
 export function describeEditorTool(tool: EditorTool): string {
   if (tool.kind === 'move') return 'Drag pieces freely · drop off-board to remove';
-  if (tool.kind === 'erase') return 'Click squares to erase · tap Erase again to drag';
+  if (tool.kind === 'erase') return 'Click squares to erase pieces';
   const colorLabel = tool.piece.color === 'white' ? 'White' : 'Black';
   const roleLabel = tool.piece.role[0].toUpperCase() + tool.piece.role.slice(1);
-  return `Click to place ${colorLabel} ${roleLabel} · tap tile again to drag`;
+  return `Click squares to place ${colorLabel} ${roleLabel}`;
 }
 
 export function BoardEditorPanel({
@@ -138,16 +138,23 @@ export function BoardEditorPanel({
         <div className="vl-editor-action-row">
           <button
             type="button"
+            className={`vl-editor-action-btn ${editorTool.kind === 'move' ? 'vl-active' : ''}`}
+            onClick={() => onSelectTool({ kind: 'move' })}
+            aria-pressed={editorTool.kind === 'move'}
+            title="Drag and move pieces freely (drop off-board to delete)"
+          >
+            <Hand size={13.5} />
+            <span>Move</span>
+          </button>
+
+          <button
+            type="button"
             className={`vl-editor-action-btn ${editorTool.kind === 'erase' ? 'vl-active' : ''}`}
             onClick={toggleErase}
             aria-pressed={editorTool.kind === 'erase'}
-            title={
-              editorTool.kind === 'erase'
-                ? 'Erase mode active (click again to drag pieces)'
-                : 'Click squares to erase pieces'
-            }
+            title="Click squares to erase pieces"
           >
-            <Delete size={14} />
+            <Delete size={13.5} />
             <span>Erase</span>
           </button>
 
@@ -160,7 +167,7 @@ export function BoardEditorPanel({
             }}
             title="Reset board to starting position"
           >
-            <RotateCcw size={13.5} />
+            <RotateCcw size={13} />
             <span>Start pos</span>
           </button>
 
@@ -173,7 +180,7 @@ export function BoardEditorPanel({
             }}
             title="Clear all pieces from board"
           >
-            <Trash2 size={13.5} />
+            <Trash2 size={13} />
             <span>Clear all</span>
           </button>
         </div>
