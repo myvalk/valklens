@@ -17,6 +17,7 @@ import {
   getLichessAnalysisUrl,
   loadTimelineFromPgn,
   playMoveOnTimeline,
+  playUciSequenceOnTimeline,
   setFenTurn,
   timelineToPgn,
   validateAndNormalizeFen,
@@ -96,6 +97,7 @@ export function App() {
   const [scannedBaseFen, setScannedBaseFen] = useState<string | null>(null);
   const [detectedBoards, setDetectedBoards] = useState<ValkLensScanResult[]>([]);
   const [selectedBoardIndex, setSelectedBoardIndex] = useState(0);
+  const [lowConfidenceSquares, setLowConfidenceSquares] = useState<string[]>([]);
   const [orientation, setOrientation] = useState<Orientation>('white');
   const [editMode, setEditMode] = useState(false);
   const [scanning, setScanning] = useState(false);
@@ -170,6 +172,7 @@ export function App() {
         setScannedBaseFen(saved.scannedBaseFen);
         setDetectedBoards(saved.detectedBoards ?? []);
         setSelectedBoardIndex(saved.selectedBoardIndex ?? 0);
+        setLowConfidenceSquares(saved.lowConfidenceSquares ?? []);
         setOrientation(saved.orientation ?? 'white');
         setPreferredTurn(saved.preferredTurn ?? 'w');
         setEditMode(Boolean(saved.editMode));
@@ -190,6 +193,7 @@ export function App() {
       scannedBaseFen,
       detectedBoards,
       selectedBoardIndex,
+      lowConfidenceSquares,
       orientation,
       preferredTurn,
       editMode,
@@ -202,6 +206,7 @@ export function App() {
     scannedBaseFen,
     detectedBoards,
     selectedBoardIndex,
+    lowConfidenceSquares,
     orientation,
     preferredTurn,
     editMode,
@@ -286,6 +291,7 @@ export function App() {
       setEditMode(false);
 
       if (!result.plausible || !result.reliable) {
+        setLowConfidenceSquares(result.lowConfidenceSquares ?? []);
         const confPct = Math.round(result.confidence * 100);
         setBanner({
           kind: 'warn',
@@ -303,6 +309,7 @@ export function App() {
             : undefined,
         });
       } else {
+        setLowConfidenceSquares([]);
         setBanner(null);
       }
 
@@ -604,25 +611,28 @@ export function App() {
     }
   };
 
-  const handlePlayMove = useCallback((from: string, to: string) => {
-    setTimeline((prev) => {
-      if (!prev) return prev;
-      return playMoveOnTimeline(prev, from, to, 'q') ?? prev;
-    });
-  }, []);
+  const handlePlayMove = useCallback(
+    (from: string, to: string, promotion: 'q' | 'r' | 'b' | 'n' = 'q') => {
+      setLowConfidenceSquares([]);
+      setTimeline((prev) => {
+        if (!prev) return prev;
+        return playMoveOnTimeline(prev, from, to, promotion) ?? prev;
+      });
+    },
+    []
+  );
 
-  const handlePlayUciMove = useCallback((uci: string) => {
-    if (uci.length < 4) return;
-    const from = uci.slice(0, 2);
-    const to = uci.slice(2, 4);
-    const promo = (uci[4] as 'q' | 'r' | 'b' | 'n' | undefined) ?? 'q';
+  const handlePlayUciLine = useCallback((uciMoves: string[]) => {
+    if (uciMoves.length === 0) return;
+    setLowConfidenceSquares([]);
     setTimeline((prev) => {
       if (!prev) return prev;
-      return playMoveOnTimeline(prev, from, to, promo) ?? prev;
+      return playUciSequenceOnTimeline(prev, uciMoves) ?? prev;
     });
   }, []);
 
   const handleEditFen = useCallback((nextFen: string) => {
+    setLowConfidenceSquares([]);
     setTimeline(createTimelineFromFen(nextFen));
   }, []);
 
@@ -633,6 +643,7 @@ export function App() {
     }
     setDetectedBoards([]);
     setSelectedBoardIndex(0);
+    setLowConfidenceSquares([]);
     setTimeline(createTimelineFromFen(res.fen));
     setBanner(null);
     return null;
@@ -645,6 +656,7 @@ export function App() {
     }
     setDetectedBoards([]);
     setSelectedBoardIndex(0);
+    setLowConfidenceSquares([]);
     setTimeline(res.timeline);
     setBanner(null);
     return null;
@@ -783,6 +795,7 @@ export function App() {
             onOpenStartPosition={() => {
               setDetectedBoards([]);
               setSelectedBoardIndex(0);
+              setLowConfidenceSquares([]);
               setTimeline(createTimelineFromFen(START_FEN));
               setScannedBaseFen(START_FEN);
               setEditMode(true);
@@ -809,6 +822,7 @@ export function App() {
                   fen={currentFen}
                   orientation={orientation}
                   lastMove={lastMove}
+                  lowConfidenceSquares={lowConfidenceSquares}
                   editMode={editMode}
                   showArrows={settings.showBestMoveArrow && engineEnabled}
                   engineLines={displayEngineStatus.lines}
@@ -899,7 +913,7 @@ export function App() {
                 setEngineEnabled(next);
               }}
               onUpdateSettings={handleUpdateSettings}
-              onPlayUciMove={handlePlayUciMove}
+              onPlayUciLine={handlePlayUciLine}
             />
 
             <FenPgnPanel

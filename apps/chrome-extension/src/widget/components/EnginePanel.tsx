@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Infinity as InfinityIcon, Settings } from 'lucide-react';
-import { uciLineToSan } from '@valklens/core';
+import { getFenTurn, uciLineToSan } from '@valklens/core';
 import { formatEvalScore, type EngineStatus } from '../engine/stockfish';
 import type { ValkLensSettings } from '../storage';
 
@@ -11,11 +11,17 @@ interface EnginePanelProps {
   settings: ValkLensSettings;
   onToggle: (next: boolean) => void;
   onUpdateSettings: (patch: Partial<ValkLensSettings>) => void;
-  onPlayUciMove: (uci: string) => void;
+  onPlayUciLine: (uciMoves: string[]) => void;
 }
 
 const LINE_OPTIONS = [1, 2, 3, 4, 5] as const;
 const HASH_OPTIONS = [16, 32, 64, 128] as const;
+
+function parseFullmoveNumber(fen: string): number {
+  const parts = fen.trim().split(/\s+/);
+  const n = Number(parts[5]);
+  return Number.isInteger(n) && n > 0 ? n : 1;
+}
 
 export function EnginePanel({
   fen,
@@ -24,12 +30,14 @@ export function EnginePanel({
   settings,
   onToggle,
   onUpdateSettings,
-  onPlayUciMove,
+  onPlayUciLine,
 }: EnginePanelProps) {
   const [configOpen, setConfigOpen] = useState(false);
   const topLine = status.lines[0];
   const scoreText = topLine ? formatEvalScore(topLine) : '—';
   const whiteAdv = !topLine || topLine.scoreValue >= 0;
+  const startTurn = getFenTurn(fen);
+  const startMoveNum = parseFullmoveNumber(fen);
 
   return (
     <div className="vl-card vl-engine-box">
@@ -163,18 +171,51 @@ export function EnginePanel({
         <div className="vl-pv-list">
           {status.lines.map((line) => {
             const sanMoves = uciLineToSan(fen, line.pv, 7);
-            const firstUci = line.pv[0];
+            let moveNum = startMoveNum;
+            let turn: 'w' | 'b' = startTurn;
+            const tokens = sanMoves.map((san, idx) => {
+              let prefix = '';
+              if (turn === 'w') {
+                prefix = `${moveNum}.`;
+                turn = 'b';
+              } else {
+                if (idx === 0) prefix = `${moveNum}…`;
+                moveNum += 1;
+                turn = 'w';
+              }
+              return { san, prefix, idx };
+            });
+
             return (
-              <div
-                key={line.multipv}
-                className="vl-pv-row"
-                title="Click to play move"
-                onClick={() => {
-                  if (firstUci) onPlayUciMove(firstUci);
-                }}
-              >
-                <span className="vl-pv-score">{formatEvalScore(line)}</span>
-                <span className="vl-pv-moves">{sanMoves.join(' ')}</span>
+              <div key={line.multipv} className="vl-pv-row">
+                <button
+                  type="button"
+                  className="vl-pv-score"
+                  title="Play best move"
+                  onClick={() => {
+                    if (line.pv[0]) onPlayUciLine([line.pv[0]]);
+                  }}
+                >
+                  {formatEvalScore(line)}
+                </button>
+                <div className="vl-pv-moves" role="group" aria-label={`Engine line ${line.multipv}`}>
+                  {tokens.map(({ san, prefix, idx }) => (
+                    <button
+                      key={`${line.multipv}-${idx}`}
+                      type="button"
+                      className="vl-pv-move-btn"
+                      title={
+                        idx === 0
+                          ? `Play ${san}`
+                          : `Jump ${idx + 1} plies to ${prefix ? `${prefix} ` : ''}${san}`
+                      }
+                      onClick={() => onPlayUciLine(line.pv.slice(0, idx + 1))}
+                    >
+                      {prefix && <span className="vl-pv-movenum">{prefix}</span>}
+                      <span>{san}</span>
+                    </button>
+                  ))}
+                </div>
               </div>
             );
           })}

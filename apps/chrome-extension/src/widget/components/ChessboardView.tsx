@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { createElement, useEffect, useMemo, useRef, useState } from 'react';
 import { Chessground } from 'chessground';
 import type { Api } from 'chessground/api';
 import type { Config } from 'chessground/config';
@@ -9,7 +9,9 @@ import {
   START_FEN,
   fenToPieceMap,
   getFenTurn,
+  getInCheckColor,
   getLegalDests,
+  isPromotionMove,
   pieceMapToFen,
   rotateFen180,
   type BoardPiece,
@@ -23,19 +25,35 @@ type EditorTool =
   | { kind: 'erase' }
   | { kind: 'piece'; piece: BoardPiece };
 
+type PromotionRole = 'q' | 'r' | 'b' | 'n';
+
+interface PendingPromotion {
+  from: string;
+  to: string;
+  color: Orientation;
+}
+
 interface ChessboardViewProps {
   fen: string;
   orientation: Orientation;
   lastMove?: [string, string];
+  lowConfidenceSquares?: string[];
   editMode: boolean;
   showArrows: boolean;
   engineLines: EngineLine[];
-  onPlayMove: (from: string, to: string) => void;
+  onPlayMove: (from: string, to: string, promotion?: PromotionRole) => void;
   onEditFen: (nextFen: string) => void;
 }
 
 const VALK_ARROW_COLOR = '#8B5E34';
 const VALK_BRUSH_LEVELS = 10;
+
+const PROMOTION_OPTIONS: { code: PromotionRole; role: PieceRole; label: string }[] = [
+  { code: 'q', role: 'queen', label: 'Queen' },
+  { code: 'r', role: 'rook', label: 'Rook' },
+  { code: 'b', role: 'bishop', label: 'Bishop' },
+  { code: 'n', role: 'knight', label: 'Knight' },
+];
 
 /**
  * 10 quantized single-color Valk Bronze brushes scaling from light/thin (level 0)
@@ -90,6 +108,7 @@ export function ChessboardView({
   fen,
   orientation,
   lastMove,
+  lowConfidenceSquares,
   editMode,
   showArrows,
   engineLines,
@@ -99,6 +118,7 @@ export function ChessboardView({
   const boardElRef = useRef<HTMLDivElement | null>(null);
   const cgRef = useRef<Api | null>(null);
   const [editorTool, setEditorTool] = useState<EditorTool>({ kind: 'move' });
+  const [pendingPromotion, setPendingPromotion] = useState<PendingPromotion | null>(null);
 
   // Keep latest callbacks/props accessible to Chessground event closures
   const latestRef = useRef({
@@ -165,6 +185,12 @@ export function ChessboardView({
             if (moving) map.set(dest, moving);
             const parts = currentFen.split(' ');
             latestRef.current.onEditFen(pieceMapToFen(map, getFenTurn(currentFen), parts[2]));
+          } else if (isPromotionMove(currentFen, orig, dest)) {
+            setPendingPromotion({
+              from: orig,
+              to: dest,
+              color: getFenTurn(currentFen) === 'w' ? 'white' : 'black',
+            });
           } else {
             latestRef.current.onPlayMove(orig, dest);
           }
@@ -219,17 +245,48 @@ export function ChessboardView({
   }, []);
 
   useEffect(() => {
+    setPendingPromotion(null);
+  }, [fen, editMode]);
+
+  useEffect(() => {
+    if (!pendingPromotion) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setPendingPromotion(null);
+        cgRef.current?.set({ fen: latestRef.current.fen });
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [pendingPromotion]);
+
+  useEffect(() => {
     const api = cgRef.current;
     if (!api) return;
 
     const turn = getFenTurn(fen) === 'w' ? 'white' : 'black';
     const legalDests = editMode ? undefined : (getLegalDests(fen) as Map<Key, Key[]>);
+    const inCheckColor = editMode ? false : getInCheckColor(fen);
+
+    const customHighlights = new Map<Key, string>();
+    if (!editMode && lowConfidenceSquares && lowConfidenceSquares.length > 0) {
+      for (const sq of lowConfidenceSquares) {
+        customHighlights.set(sq as Key, 'vl-low-conf-sq');
+      }
+    }
 
     const config: Config = {
       fen,
       orientation,
       turnColor: turn,
+      check: inCheckColor,
       lastMove: editMode ? undefined : (lastMove as [Key, Key] | undefined),
+      highlight: {
+        lastMove: true,
+        check: true,
+        custom: customHighlights.size > 0 ? customHighlights : undefined,
+      },
       movable: editMode
         ? {
             free: editorTool.kind === 'move',
@@ -257,13 +314,36 @@ export function ChessboardView({
 
     api.state.dom.bounds.clear();
     api.set(config);
-  }, [fen, orientation, lastMove, editMode, editorTool]);
+  }, [fen, orientation, lastMove, lowConfidenceSquares, editMode, editorTool]);
 
   useEffect(() => {
     const api = cgRef.current;
     if (!api) return;
     api.setAutoShapes(shapes);
   }, [shapes]);
+
+  const cancelPromotion = () => {
+    setPendingPromotion(null);
+    cgRef.current?.set({ fen });
+  };
+
+  const commitPromotion = (role: PromotionRole) => {
+    if (!pendingPromotion) return;
+    const { from, to } = pendingPromotion;
+    setPendingPromotion(null);
+    onPlayMove(from, to, role);
+  };
+
+  const promoLayout = useMemo(() => {
+    if (!pendingPromotion) return null;
+    const fileIdx = pendingPromotion.to.charCodeAt(0) - 97; // 'a' = 0 .. 'h' = 7
+    const col = orientation === 'white' ? fileIdx : 7 - fileIdx;
+    const anchorTop =
+      (pendingPromotion.color === 'white' && orientation === 'white') ||
+      (pendingPromotion.color === 'black' && orientation === 'black');
+    const items = anchorTop ? PROMOTION_OPTIONS : [...PROMOTION_OPTIONS].reverse();
+    return { col, anchorTop, items };
+  }, [pendingPromotion, orientation]);
 
   const isSelected = (color: Orientation, role: PieceRole) =>
     editorTool.kind === 'piece' &&
@@ -274,6 +354,37 @@ export function ChessboardView({
     <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0 }}>
       <div className="vl-board-stage">
         <div ref={boardElRef} className="vl-cg-wrap" />
+
+        {pendingPromotion && promoLayout && (
+          <div
+            className="vl-promo-backdrop"
+            role="dialog"
+            aria-label="Choose promotion piece"
+            onClick={cancelPromotion}
+          >
+            <div
+              className={`vl-promo-column ${promoLayout.anchorTop ? 'vl-promo-top' : 'vl-promo-bottom'}`}
+              style={{ left: `${promoLayout.col * 12.5}%` }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              {promoLayout.items.map((opt) => (
+                <button
+                  key={opt.code}
+                  type="button"
+                  className="vl-promo-btn cg-wrap"
+                  onClick={() => commitPromotion(opt.code)}
+                  title={`Promote to ${opt.label}`}
+                  aria-label={`Promote to ${opt.label}`}
+                >
+                  {createElement('piece', {
+                    className: `vl-promo-piece ${pendingPromotion.color} ${opt.role}`,
+                    'aria-hidden': true,
+                  })}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
 
       {editMode && (

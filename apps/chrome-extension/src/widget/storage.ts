@@ -20,6 +20,7 @@ export interface TabWorkspaceState {
   scannedBaseFen: string | null;
   detectedBoards: ValkLensScanResult[];
   selectedBoardIndex: number;
+  lowConfidenceSquares?: string[];
   orientation: Orientation;
   preferredTurn: SideColor;
   editMode: boolean;
