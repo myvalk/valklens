@@ -822,6 +822,23 @@ export function App() {
     return () => window.removeEventListener('paste', onPaste);
   }, [runImageRecognition]);
 
+  const handleResetMoves = useCallback(() => {
+    setEditMode(false);
+    if (broadcastTournament && liveGame) {
+      setIsFollowingLive(false);
+      setTimeline({ ...liveGame.timeline, currentIndex: 0 });
+      return;
+    }
+    setTimeline((prev) => {
+      if (!prev) return prev;
+      const baseFen = scannedBaseFen ?? prev.initialFen;
+      if (prev.moves.length > 0 && prev.initialFen === baseFen) {
+        return { ...prev, currentIndex: 0 };
+      }
+      return createTimelineFromFen(baseFen);
+    });
+  }, [broadcastTournament, liveGame, scannedBaseFen]);
+
   // Panel keyboard shortcuts (arrows, Space=engine, T=threat, F=flip, E=edit, C=copy FEN, R=reset)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -862,8 +879,7 @@ export function App() {
       }
       if (lower === 'r') {
         e.preventDefault();
-        setTimeline(createTimelineFromFen(scannedBaseFen ?? START_FEN));
-        setEditMode(false);
+        handleResetMoves();
         return;
       }
 
@@ -923,11 +939,11 @@ export function App() {
     editMode,
     cropPrompt,
     currentFen,
-    scannedBaseFen,
     threatAvailable,
     threatMode,
     engineEnabled,
     broadcastTournament,
+    handleResetMoves,
   ]);
 
   const handleUpdateSettings = (patch: Partial<ValkLensSettings>) => {
@@ -1217,11 +1233,7 @@ export function App() {
         copied={copied}
         settings={settings}
         onSetTurn={handleSetTurn}
-        onResetPosition={() => {
-          const resetTarget = scannedBaseFen ?? START_FEN;
-          setTimeline(createTimelineFromFen(resetTarget));
-          setEditMode(false);
-        }}
+        onResetPosition={handleResetMoves}
         onFlipBoard={() => setOrientation((o) => (o === 'white' ? 'black' : 'white'))}
         onCopyFen={() => void handleCopyFen()}
         onToggleEdit={() => setEditMode((e) => !e)}
@@ -1315,7 +1327,6 @@ export function App() {
                   void refreshDetectedTabBroadcast();
                   setBroadcastModalOpen(true);
                 }}
-                onExitBroadcast={exitBroadcast}
               />
             )}
 
@@ -1484,10 +1495,8 @@ export function App() {
                 <button
                   type="button"
                   className="vl-icon-btn"
-                  onClick={() =>
-                    setTimeline(createTimelineFromFen(scannedBaseFen ?? timeline.initialFen))
-                  }
-                  title="Reset moves"
+                  onClick={handleResetMoves}
+                  title="Reset to start (keep moves)"
                 >
                   <RotateCcw size={14} />
                 </button>
@@ -1559,9 +1568,14 @@ export function App() {
               ? `https://view.livechesscloud.com/#${broadcastTournament.id}`
               : undefined
           }
+          isConnected={Boolean(broadcastTournament)}
           loading={broadcastLoading}
           error={broadcastModalError}
           onConnect={(input) => void connectToBroadcast(input)}
+          onDisconnect={() => {
+            exitBroadcast();
+            setBroadcastModalOpen(false);
+          }}
           onClose={() => setBroadcastModalOpen(false)}
         />
       )}

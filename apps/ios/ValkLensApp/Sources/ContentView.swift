@@ -131,17 +131,22 @@ public struct ContentView: View {
             BroadcastConnectSheet(
                 initialValue: vm.broadcastTournament.map { "https://view.livechesscloud.com/#\($0.id)" }
                     ?? vm.lastBroadcastInput,
+                isConnected: vm.broadcastTournament != nil,
                 isLoading: vm.broadcastLoading,
                 errorMessage: vm.broadcastModalError,
                 palette: palette,
                 onConnect: { input in
                     vm.connectToBroadcast(input: input)
                 },
+                onDisconnect: {
+                    vm.exitBroadcast()
+                    vm.broadcastModalOpen = false
+                },
                 onCancel: {
                     vm.broadcastModalOpen = false
                 }
             )
-            .presentationDetents([.fraction(0.46), .medium])
+            .presentationDetents([.fraction(0.52), .medium])
         }
         .onChange(of: scenePhase) { _, nextPhase in
             vm.setSceneActive(nextPhase == .active)
@@ -697,8 +702,7 @@ public struct ContentView: View {
             palette: palette,
             onSelectRound: { round in vm.selectBroadcastRound(round) },
             onSelectBoard: { board in vm.selectBroadcastBoard(board) },
-            onChangeBroadcast: { vm.openBroadcastSheet() },
-            onExitBroadcast: { vm.exitBroadcast() }
+            onChangeBroadcast: { vm.openBroadcastSheet() }
         )
     }
 

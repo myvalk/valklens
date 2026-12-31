@@ -749,6 +749,25 @@ body,
   flex: 1;
 }
 
+.vl-broadcast-head-toggle {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  margin: 0;
+  text-align: left;
+  cursor: pointer;
+  font-family: var(--vl-font-sans);
+}
+
+.vl-broadcast-collapsed-tag {
+  font-family: var(--vl-font-mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--vl-tertiary);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
 .vl-broadcast-status {
   display: inline-flex;
   align-items: center;
@@ -2145,9 +2164,19 @@ body,
 
 .vl-broadcast-modal-foot {
   display: flex;
-  justify-content: flex-end;
+  align-items: center;
   gap: 8px;
   padding-top: 4px;
+}
+
+.vl-btn-danger-ghost {
+  color: var(--vl-error);
+  border-color: color-mix(in srgb, var(--vl-error) 35%, var(--vl-outline-variant));
+}
+
+.vl-btn-danger-ghost:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--vl-error) 10%, var(--vl-surface-lowest));
+  border-color: var(--vl-error);
 }
 
 .vl-modal-head {

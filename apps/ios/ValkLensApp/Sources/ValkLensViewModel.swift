@@ -886,12 +886,23 @@ public final class ValkLensViewModel {
     }
 
     public func resetToScanned() {
-        if broadcastTournament != nil {
-            isFollowingLive = false
-        }
-        let base = scannedBaseFEN ?? ChessPosition.startFEN
-        timeline = GameTimeline(initialFEN: base)
         editMode = false
+        if broadcastTournament != nil, let live = liveGame {
+            isFollowingLive = false
+            var rewound = live.timeline
+            rewound.currentIndex = 0
+            timeline = rewound
+            syncDrafts()
+            syncEngine()
+            return
+        }
+        let base = scannedBaseFEN ?? timeline?.initialFEN ?? ChessPosition.startFEN
+        if var tl = timeline, !tl.moves.isEmpty, tl.initialFEN == base {
+            tl.currentIndex = 0
+            timeline = tl
+        } else {
+            timeline = GameTimeline(initialFEN: base)
+        }
         syncDrafts()
         syncEngine()
     }

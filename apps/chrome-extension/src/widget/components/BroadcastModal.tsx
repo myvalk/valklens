@@ -5,18 +5,22 @@ import { parseLiveChessCloudTarget } from '@valklens/core';
 interface BroadcastModalProps {
   detectedBroadcastId: string | null;
   initialValue?: string;
+  isConnected?: boolean;
   loading: boolean;
   error: string | null;
   onConnect: (input: string) => void;
+  onDisconnect?: () => void;
   onClose: () => void;
 }
 
 export function BroadcastModal({
   detectedBroadcastId,
   initialValue,
+  isConnected,
   loading,
   error,
   onConnect,
+  onDisconnect,
   onClose,
 }: BroadcastModalProps) {
   const [draft, setDraft] = useState(
@@ -125,6 +129,17 @@ export function BroadcastModal({
           )}
 
           <div className="vl-broadcast-modal-foot">
+            {isConnected && onDisconnect && (
+              <button
+                type="button"
+                className="vl-btn vl-btn-danger-ghost"
+                onClick={onDisconnect}
+                disabled={loading}
+              >
+                Disconnect
+              </button>
+            )}
+            <div style={{ flex: 1 }} />
             <button
               type="button"
               className="vl-btn"

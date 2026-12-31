@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, ChevronDown, Radio, RefreshCw, Search, X } from 'lucide-react';
+import { Check, ChevronDown, Radio, RefreshCw, Search } from 'lucide-react';
 import type {
   BroadcastPairing,
   BroadcastTournament,
@@ -16,7 +16,6 @@ interface BroadcastBarProps {
   onSelectRound: (round: number) => void;
   onSelectBoard: (board: number) => void;
   onChangeBroadcast: () => void;
-  onExitBroadcast: () => void;
 }
 
 function formatPairingLabel(p: BroadcastPairing): string {
@@ -36,8 +35,8 @@ export function BroadcastBar({
   onSelectRound,
   onSelectBoard,
   onChangeBroadcast,
-  onExitBroadcast,
 }: BroadcastBarProps) {
+  const [collapsed, setCollapsed] = useState(false);
   const [boardMenuOpen, setBoardMenuOpen] = useState(false);
   const [query, setQuery] = useState('');
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -74,7 +73,16 @@ export function BroadcastBar({
   return (
     <div className="vl-card vl-broadcast-bar" ref={menuRef}>
       <div className="vl-broadcast-head">
-        <div className="vl-broadcast-meta">
+        <button
+          type="button"
+          className="vl-broadcast-meta vl-broadcast-head-toggle"
+          onClick={() => {
+            setBoardMenuOpen(false);
+            setCollapsed((c) => !c);
+          }}
+          aria-expanded={!collapsed}
+          title={collapsed ? 'Expand round & board selector' : 'Collapse round & board selector'}
+        >
           <span
             className={`vl-broadcast-status ${isGameLive ? 'vl-is-live' : ''}`}
             title={isGameLive ? 'Polling LiveChessCloud for new moves' : 'Game finished'}
@@ -91,10 +99,16 @@ export function BroadcastBar({
           <span className="vl-broadcast-name" title={tournament.name}>
             {tournament.name}
           </span>
-          {tournament.timeControl && (
-            <span className="vl-broadcast-tc">{tournament.timeControl}</span>
+          {collapsed ? (
+            <span className="vl-broadcast-collapsed-tag">
+              R{roundNumber} · Bd {boardNumber}
+            </span>
+          ) : (
+            tournament.timeControl && (
+              <span className="vl-broadcast-tc">{tournament.timeControl}</span>
+            )
           )}
-        </div>
+        </button>
 
         <div className="vl-broadcast-head-actions">
           {loading && <RefreshCw size={12} className="vl-spin-icon" />}
@@ -102,7 +116,7 @@ export function BroadcastBar({
             type="button"
             className="vl-icon-btn vl-sm-icon-btn"
             onClick={onChangeBroadcast}
-            title="Switch LiveChessCloud broadcast"
+            title="Switch or disconnect broadcast"
             aria-label="Switch broadcast"
           >
             <Radio size={13} />
@@ -110,16 +124,24 @@ export function BroadcastBar({
           <button
             type="button"
             className="vl-icon-btn vl-sm-icon-btn"
-            onClick={onExitBroadcast}
-            title="Exit live broadcast mode"
-            aria-label="Exit broadcast"
+            onClick={() => {
+              setBoardMenuOpen(false);
+              setCollapsed((c) => !c);
+            }}
+            title={collapsed ? 'Expand round & board selector' : 'Collapse round & board selector'}
+            aria-label={collapsed ? 'Expand broadcast selector' : 'Collapse broadcast selector'}
+            aria-expanded={!collapsed}
           >
-            <X size={13} />
+            <ChevronDown
+              size={14}
+              className={`vl-picker-chevron ${!collapsed ? 'vl-rotated' : ''}`}
+            />
           </button>
         </div>
       </div>
 
-      <div className="vl-broadcast-controls">
+      {!collapsed && (
+        <div className="vl-broadcast-controls">
         <select
           className="vl-round-select"
           aria-label="Select round"
@@ -215,6 +237,7 @@ export function BroadcastBar({
           )}
         </div>
       </div>
+      )}
     </div>
   );
 }

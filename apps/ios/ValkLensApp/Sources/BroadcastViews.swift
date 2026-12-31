@@ -30,10 +30,12 @@ struct LivePulseDot: View {
 
 struct BroadcastConnectSheet: View {
     let initialValue: String
+    let isConnected: Bool
     let isLoading: Bool
     let errorMessage: String?
     let palette: ValkPalette
     let onConnect: (String) -> Void
+    let onDisconnect: (() -> Void)?
     let onCancel: () -> Void
 
     @State private var draft: String
@@ -41,17 +43,21 @@ struct BroadcastConnectSheet: View {
 
     init(
         initialValue: String,
+        isConnected: Bool = false,
         isLoading: Bool,
         errorMessage: String?,
         palette: ValkPalette,
         onConnect: @escaping (String) -> Void,
+        onDisconnect: (() -> Void)? = nil,
         onCancel: @escaping () -> Void
     ) {
         self.initialValue = initialValue
+        self.isConnected = isConnected
         self.isLoading = isLoading
         self.errorMessage = errorMessage
         self.palette = palette
         self.onConnect = onConnect
+        self.onDisconnect = onDisconnect
         self.onCancel = onCancel
         self._draft = State(initialValue: initialValue)
     }
@@ -124,6 +130,26 @@ struct BroadcastConnectSheet: View {
                     }
 
                     Spacer(minLength: 4)
+
+                    if isConnected, let onDisconnect {
+                        Button {
+                            onDisconnect()
+                        } label: {
+                            Text("Disconnect broadcast")
+                                .font(ValkFont.sans(12.5, weight: .semibold))
+                                .foregroundStyle(palette.error)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 9)
+                                .background(palette.surfaceLowest)
+                                .clipShape(RoundedRectangle(cornerRadius: 7))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 7)
+                                        .stroke(palette.error.opacity(0.4), lineWidth: 1)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(isLoading)
+                    }
 
                     HStack(spacing: 10) {
                         Button("Cancel") {
@@ -207,8 +233,8 @@ struct BroadcastBarView: View {
     let onSelectRound: (Int) -> Void
     let onSelectBoard: (Int) -> Void
     let onChangeBroadcast: () -> Void
-    let onExitBroadcast: () -> Void
 
+    @State private var collapsed = false
     @State private var showBoardSheet = false
 
     private var activePairing: BroadcastPairing? {
@@ -216,52 +242,68 @@ struct BroadcastBarView: View {
     }
 
     var body: some View {
-        VStack(spacing: 7) {
+        VStack(spacing: collapsed ? 0 : 7) {
             HStack(spacing: 6) {
-                // Live / Result status pill
-                HStack(spacing: 4) {
-                    if isGameLive {
-                        LivePulseDot()
-                        Text("LIVE")
-                    } else {
-                        Text(gameResult ?? "Final")
+                Button {
+                    withAnimation(.easeOut(duration: 0.16)) {
+                        collapsed.toggle()
                     }
-                }
-                .font(ValkFont.mono(10))
-                .foregroundStyle(isGameLive ? palette.success : palette.onSurfaceVariant)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 3)
-                .background(
-                    isGameLive
-                        ? Color(hex: 0x2F9E5B, opacity: 0.14)
-                        : palette.surfaceContainer
-                )
-                .clipShape(Capsule())
-                .overlay(
-                    Capsule().stroke(
-                        isGameLive
-                            ? Color(hex: 0x2F9E5B, opacity: 0.4)
-                            : palette.outlineVariant,
-                        lineWidth: 1
-                    )
-                )
-                .fixedSize()
-
-                Text(tournament.name)
-                    .font(ValkFont.sans(12.5, weight: .semibold))
-                    .foregroundStyle(palette.onSurface)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-
-                if let tc = tournament.timeControl {
-                    Text(tc)
-                        .font(ValkFont.mono(10.5))
-                        .foregroundStyle(palette.onSurfaceVariant)
-                        .lineLimit(1)
+                } label: {
+                    HStack(spacing: 6) {
+                        // Live / Result status pill
+                        HStack(spacing: 4) {
+                            if isGameLive {
+                                LivePulseDot()
+                                Text("LIVE")
+                            } else {
+                                Text(gameResult ?? "Final")
+                            }
+                        }
+                        .font(ValkFont.mono(10))
+                        .foregroundStyle(isGameLive ? palette.success : palette.onSurfaceVariant)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                        .background(
+                            isGameLive
+                                ? Color(hex: 0x2F9E5B, opacity: 0.14)
+                                : palette.surfaceContainer
+                        )
+                        .clipShape(Capsule())
+                        .overlay(
+                            Capsule().stroke(
+                                isGameLive
+                                    ? Color(hex: 0x2F9E5B, opacity: 0.4)
+                                    : palette.outlineVariant,
+                                lineWidth: 1
+                            )
+                        )
                         .fixedSize()
-                }
 
-                Spacer(minLength: 4)
+                        Text(tournament.name)
+                            .font(ValkFont.sans(12.5, weight: .semibold))
+                            .foregroundStyle(palette.onSurface)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+
+                        if collapsed {
+                            Text("R\(roundNumber) · Bd \(boardNumber)")
+                                .font(ValkFont.mono(10.5))
+                                .foregroundStyle(palette.tertiary)
+                                .lineLimit(1)
+                                .fixedSize()
+                        } else if let tc = tournament.timeControl {
+                            Text(tc)
+                                .font(ValkFont.mono(10.5))
+                                .foregroundStyle(palette.onSurfaceVariant)
+                                .lineLimit(1)
+                                .fixedSize()
+                        }
+
+                        Spacer(minLength: 4)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
 
                 if isLoading {
                     ProgressView()
@@ -278,19 +320,25 @@ struct BroadcastBarView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Switch broadcast")
+                .accessibilityLabel("Switch or disconnect broadcast")
 
-                Button(action: onExitBroadcast) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 12, weight: .semibold))
+                Button {
+                    withAnimation(.easeOut(duration: 0.16)) {
+                        collapsed.toggle()
+                    }
+                } label: {
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(palette.onSurfaceVariant)
+                        .rotationEffect(.degrees(collapsed ? 0 : 180))
                         .frame(width: 26, height: 26)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Exit live broadcast")
+                .accessibilityLabel(collapsed ? "Expand round and board selector" : "Collapse round and board selector")
             }
 
+            if !collapsed {
             HStack(spacing: 6) {
                 Menu {
                     ForEach(tournament.rounds) { r in
@@ -365,6 +413,7 @@ struct BroadcastBarView: View {
                     )
                 }
                 .buttonStyle(.plain)
+            }
             }
         }
         .padding(.horizontal, 10)
