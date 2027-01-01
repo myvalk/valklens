@@ -71,6 +71,11 @@ import { EnginePanel } from './components/EnginePanel';
 import { FenPgnPanel } from './components/FenPgnPanel';
 import { CropModal } from './components/CropModal';
 import { BoardPicker } from './components/BoardPicker';
+import {
+  BoardEditorPanel,
+  describeEditorTool,
+  type EditorTool,
+} from './components/BoardEditorPanel';
 import { BroadcastBar } from './components/BroadcastBar';
 import { BroadcastModal } from './components/BroadcastModal';
 
@@ -165,6 +170,7 @@ export function App() {
   const [lowConfidenceSquares, setLowConfidenceSquares] = useState<string[]>([]);
   const [orientation, setOrientation] = useState<Orientation>('white');
   const [editMode, setEditMode] = useState(false);
+  const [editorTool, setEditorTool] = useState<EditorTool>({ kind: 'move' });
   const [scanning, setScanning] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -1367,6 +1373,7 @@ export function App() {
                   lastMove={lastMove}
                   lowConfidenceSquares={lowConfidenceSquares}
                   editMode={editMode}
+                  editorTool={editorTool}
                   showArrows={
                     settings.showBestMoveArrow &&
                     engineEnabled &&
@@ -1397,7 +1404,14 @@ export function App() {
                 />
               )}
 
-              <div className="vl-nav-bar">
+              {editMode ? (
+                <div className="vl-nav-bar vl-editor-hint-bar">
+                  <span className="vl-editor-hint-text">
+                    {describeEditorTool(editorTool)}
+                  </span>
+                </div>
+              ) : (
+                <div className="vl-nav-bar">
                 <div className="vl-nav-group">
                   <button
                     type="button"
@@ -1501,33 +1515,48 @@ export function App() {
                   <RotateCcw size={14} />
                 </button>
               </div>
+              )}
             </div>
 
-            <EnginePanel
-              fen={engineTargetFen ?? currentFen}
-              enabled={engineEnabled}
-              threatMode={threatMode}
-              threatAvailable={threatAvailable}
-              status={displayEngineStatus}
-              settings={settings}
-              onToggle={(next) => {
-                if (next && editMode) setEditMode(false);
-                if (!next) setThreatMode(false);
-                setEngineEnabled(next);
-              }}
-              onToggleThreat={() => {
-                setThreatMode((prev) => {
-                  const next = !prev;
-                  if (next) {
-                    if (editMode) setEditMode(false);
-                    if (!engineEnabled) setEngineEnabled(true);
-                  }
-                  return next;
-                });
-              }}
-              onUpdateSettings={handleUpdateSettings}
-              onPlayUciLine={handlePlayUciLine}
-            />
+            {editMode ? (
+              <BoardEditorPanel
+                fen={currentFen}
+                editorTool={editorTool}
+                onSelectTool={setEditorTool}
+                onEditFen={handleEditFen}
+                onSetTurn={setPreferredTurn}
+                onDone={() => {
+                  setEditMode(false);
+                  setEditorTool({ kind: 'move' });
+                }}
+              />
+            ) : (
+              <EnginePanel
+                fen={engineTargetFen ?? currentFen}
+                enabled={engineEnabled}
+                threatMode={threatMode}
+                threatAvailable={threatAvailable}
+                status={displayEngineStatus}
+                settings={settings}
+                onToggle={(next) => {
+                  if (next && editMode) setEditMode(false);
+                  if (!next) setThreatMode(false);
+                  setEngineEnabled(next);
+                }}
+                onToggleThreat={() => {
+                  setThreatMode((prev) => {
+                    const next = !prev;
+                    if (next) {
+                      if (editMode) setEditMode(false);
+                      if (!engineEnabled) setEngineEnabled(true);
+                    }
+                    return next;
+                  });
+                }}
+                onUpdateSettings={handleUpdateSettings}
+                onPlayUciLine={handlePlayUciLine}
+              />
+            )}
 
             <FenPgnPanel
               fen={currentFen}

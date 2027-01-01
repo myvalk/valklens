@@ -19,6 +19,7 @@ public struct ChessboardView: View {
     public let lastMove: (Square, Square)?
     public let lowConfidenceSquares: Set<Square>
     public let editMode: Bool
+    public let editorTool: BoardEditorTool
     public let showArrows: Bool
     public let threatMode: Bool
     public let engineLines: [EngineLine]
@@ -27,13 +28,11 @@ public struct ChessboardView: View {
     public let onEditPosition: (ChessPosition) -> Void
 
     @State private var selectedSquare: Square?
-    @State private var editorTool: BoardEditorTool = .move
     @State private var dragOrigin: Square?
     @State private var dragLocation: CGPoint?
     @State private var isDragging = false
     @State private var pendingPromotion: PendingPromotion?
 
-    private let paletteRoles: [PieceRole] = [.king, .queen, .rook, .bishop, .knight, .pawn]
     private let promotionRoles: [PieceRole] = [.queen, .rook, .bishop, .knight]
 
     public init(
@@ -42,6 +41,7 @@ public struct ChessboardView: View {
         lastMove: (Square, Square)?,
         lowConfidenceSquares: Set<Square> = [],
         editMode: Bool,
+        editorTool: BoardEditorTool = .move,
         showArrows: Bool,
         threatMode: Bool = false,
         engineLines: [EngineLine],
@@ -54,6 +54,7 @@ public struct ChessboardView: View {
         self.lastMove = lastMove
         self.lowConfidenceSquares = lowConfidenceSquares
         self.editMode = editMode
+        self.editorTool = editorTool
         self.showArrows = showArrows
         self.threatMode = threatMode
         self.engineLines = engineLines
@@ -134,10 +135,6 @@ public struct ChessboardView: View {
             }
             .onChange(of: editMode) { _, _ in
                 pendingPromotion = nil
-            }
-
-            if editMode {
-                editorPalette
             }
         }
     }
@@ -378,108 +375,6 @@ public struct ChessboardView: View {
             head.closeSubpath()
             ctx.fill(head, with: .color(color))
         }
-    }
-
-    private var editorPalette: some View {
-        VStack(spacing: 6) {
-            // White row + Hand move tool
-            HStack(spacing: 5) {
-                paletteButton(selected: editorTool == .move, darkBacking: false) {
-                    Image(systemName: "hand.point.up.left")
-                        .font(.system(size: 13, weight: .semibold))
-                } action: {
-                    editorTool = .move
-                }
-
-                ForEach(paletteRoles, id: \.self) { role in
-                    let p = BoardPiece(color: .white, role: role)
-                    paletteButton(selected: editorTool == .piece(p), darkBacking: false) {
-                        ChessPieceView(piece: p).padding(3)
-                    } action: {
-                        editorTool = .piece(p)
-                    }
-                }
-            }
-
-            // Black row + Erase tool
-            HStack(spacing: 5) {
-                paletteButton(selected: editorTool == .erase, darkBacking: false) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 13, weight: .semibold))
-                } action: {
-                    editorTool = .erase
-                }
-
-                ForEach(paletteRoles, id: \.self) { role in
-                    let p = BoardPiece(color: .black, role: role)
-                    paletteButton(selected: editorTool == .piece(p), darkBacking: true) {
-                        ChessPieceView(piece: p).padding(3)
-                    } action: {
-                        editorTool = .piece(p)
-                    }
-                }
-            }
-
-            // Quick editor actions
-            HStack(spacing: 6) {
-                editorActionButton("Start pos") {
-                    if let start = ChessPosition.parse(fen: ChessPosition.startFEN) {
-                        onEditPosition(start)
-                    }
-                }
-                editorActionButton("Clear board") {
-                    if let empty = ChessPosition.parse(fen: ChessPosition.emptyFEN) {
-                        onEditPosition(empty)
-                    }
-                }
-                editorActionButton("Rotate 180°") {
-                    onEditPosition(position.rotated180())
-                }
-            }
-        }
-        .padding(.top, 8)
-    }
-
-    private func paletteButton<Content: View>(
-        selected: Bool,
-        darkBacking: Bool,
-        @ViewBuilder content: () -> Content,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            content()
-                .frame(maxWidth: .infinity)
-                .frame(height: 34)
-                .background(
-                    selected
-                        ? palette.tertiary
-                        : (darkBacking ? Color(hex: 0xCFC7BA) : palette.surfaceLowest)
-                )
-                .foregroundStyle(selected ? palette.onTertiary : palette.onSurface)
-                .clipShape(RoundedRectangle(cornerRadius: 6))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 6)
-                        .stroke(selected ? palette.tertiary : palette.outlineVariant, lineWidth: 1)
-                )
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func editorActionButton(_ title: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(ValkFont.sans(11.5, weight: .semibold))
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 6)
-                .background(palette.surfaceLowest)
-                .foregroundStyle(palette.onSurface)
-                .clipShape(RoundedRectangle(cornerRadius: 6))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 6)
-                        .stroke(palette.outlineVariant, lineWidth: 1)
-                )
-        }
-        .buttonStyle(.plain)
     }
 
     // MARK: - Coordinate & Gesture Mapping

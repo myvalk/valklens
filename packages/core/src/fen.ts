@@ -133,6 +133,93 @@ export function getFenTurn(fen: string): SideColor {
   return parts[1] === 'b' ? 'b' : 'w';
 }
 
+export type CastlingRight = 'K' | 'Q' | 'k' | 'q';
+const CASTLING_ORDER: readonly CastlingRight[] = ['K', 'Q', 'k', 'q'];
+
+export function getFenCastling(fen: string): string {
+  const normalized = normalizeFen(fen);
+  return normalized.split(' ')[2] || '-';
+}
+
+export function getAvailableCastlingRights(fen: string): string {
+  const placement = fen.trim().split(/\s+/)[0] ?? '';
+  return inferCastlingRights(placement);
+}
+
+export function toggleFenCastlingRight(fen: string, right: CastlingRight): string {
+  const normalized = normalizeFen(fen);
+  const parts = normalized.split(' ');
+  const available = inferCastlingRights(parts[0]);
+  const current = new Set(parts[2] === '-' ? [] : parts[2].split(''));
+
+  if (current.has(right)) {
+    current.delete(right);
+  } else if (available.includes(right)) {
+    current.add(right);
+  }
+
+  const nextCastling =
+    CASTLING_ORDER.filter((r) => current.has(r) && available.includes(r)).join('') || '-';
+  parts[2] = nextCastling;
+  return parts.join(' ');
+}
+
+export function getFenEnPassant(fen: string): string {
+  const normalized = normalizeFen(fen);
+  return normalized.split(' ')[3] || '-';
+}
+
+/**
+ * Returns structurally valid en passant target squares for the side to move:
+ * - White to move: `<file>6` where `<file>5` has a Black pawn and `<file>6` & `<file>7` are empty.
+ * - Black to move: `<file>3` where `<file>4` has a White pawn and `<file>3` & `<file>2` are empty.
+ */
+export function getValidEnPassantSquares(fen: string): string[] {
+  try {
+    const normalized = normalizeFen(fen);
+    const parts = normalized.split(' ');
+    const grid = parsePlacementGrid(parts[0]);
+    const turn: SideColor = parts[1] === 'b' ? 'b' : 'w';
+    const out: string[] = [];
+
+    for (let f = 0; f < 8; f++) {
+      if (turn === 'w') {
+        // Rank 7 = grid[1], Rank 6 = grid[2], Rank 5 = grid[3]
+        if (grid[3][f] === 'p' && grid[2][f] === null && grid[1][f] === null) {
+          out.push(`${FILES[f]}6`);
+        }
+      } else {
+        // Rank 4 = grid[4], Rank 3 = grid[5], Rank 2 = grid[6]
+        if (grid[4][f] === 'P' && grid[5][f] === null && grid[6][f] === null) {
+          out.push(`${FILES[f]}3`);
+        }
+      }
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+export function setFenEnPassant(fen: string, square: string): string {
+  const normalized = normalizeFen(fen);
+  const parts = normalized.split(' ');
+  const cleaned = square.trim().toLowerCase();
+  if (!cleaned || cleaned === '-') {
+    parts[3] = '-';
+    return parts.join(' ');
+  }
+  const expectedRank = parts[1] === 'b' ? '3' : '6';
+  if (/^[a-h]$/.test(cleaned)) {
+    parts[3] = `${cleaned}${expectedRank}`;
+  } else if (/^[a-h][36]$/.test(cleaned) && cleaned[1] === expectedRank) {
+    parts[3] = cleaned;
+  } else {
+    parts[3] = '-';
+  }
+  return parts.join(' ');
+}
+
 /**
  * Rotates the 8x8 piece placement 180 degrees (top <-> bottom, left <-> right).
  * Useful when an input screenshot was oriented from Black's side and scanned upside-down.

@@ -1399,70 +1399,255 @@ body,
   pointer-events: none;
 }
 
-/* Editor Palette */
-.vl-editor-bar {
-  padding: 8px 10px;
-  background: var(--vl-surface-low);
-  border-top: 1px solid var(--vl-outline-variant);
+/* Board Editor Panel (Focused 2-Card Atelier Layout) */
+.vl-editor-hint-bar {
+  justify-content: center;
+  padding: 6px 10px;
+}
+
+.vl-editor-hint-text {
+  font-size: 11px;
+  color: var(--vl-on-surface-variant);
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vl-editor-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.vl-editor-card,
+.vl-editor-settings-card {
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.vl-editor-pieces {
   display: flex;
   flex-direction: column;
   gap: 6px;
 }
 
-.vl-palette-row {
+.vl-editor-piece-row {
   display: grid;
-  grid-template-columns: repeat(7, 1fr);
-  gap: 4px;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 6px;
 }
 
-.vl-palette-btn {
-  border: 1px solid var(--vl-outline-variant);
-  background: var(--vl-surface-lowest);
-  color: var(--vl-on-surface);
-  border-radius: var(--vl-radius-default);
-  height: 30px;
-  font-size: 17px;
-  line-height: 1;
+.vl-editor-piece-tile {
+  aspect-ratio: 1.08 / 1;
+  border: 1.5px solid var(--vl-outline-variant);
+  background: var(--vl-surface-low);
+  border-radius: var(--vl-radius-md);
+  padding: 4px;
   cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 0;
-  transition: border-color var(--vl-ease), background var(--vl-ease);
+  position: relative;
+  transition: border-color var(--vl-ease), background var(--vl-ease), transform var(--vl-ease);
 }
 
-.vl-palette-btn:hover {
+[data-theme='dark'] .vl-editor-piece-tile {
+  background: #2f2d29;
+}
+
+.vl-editor-piece-tile:hover {
   border-color: var(--vl-outline);
   background: var(--vl-surface-container);
 }
 
-.vl-palette-btn.vl-selected {
-  border-color: var(--vl-primary);
-  background: var(--vl-primary);
-  color: var(--vl-on-primary);
+[data-theme='dark'] .vl-editor-piece-tile:hover {
+  background: #3a3731;
 }
 
-.vl-editor-actions {
-  display: flex;
-  gap: 6px;
+.vl-editor-piece-tile.vl-selected {
+  border: 2px solid var(--vl-tertiary);
+  background: var(--vl-tertiary-container);
 }
 
-.vl-mini-btn {
-  flex: 1;
-  border: 1px solid var(--vl-outline-variant);
-  background: var(--vl-surface-lowest);
+.vl-editor-piece-tile piece.vl-editor-piece-svg {
+  position: static;
+  width: 86%;
+  height: 86%;
+  background-size: contain;
+  background-repeat: no-repeat;
+  background-position: center;
+  pointer-events: none;
+}
+
+.vl-editor-divider {
+  height: 1px;
+  background: var(--vl-outline-variant);
+  opacity: 0.7;
+}
+
+.vl-editor-action-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.vl-editor-action-btn {
+  border: 1.5px solid var(--vl-outline-variant);
+  background: var(--vl-surface-low);
   color: var(--vl-on-surface);
   font-family: var(--vl-font-sans);
   font-size: 11.5px;
   font-weight: 600;
-  padding: 5px 8px;
-  border-radius: var(--vl-radius-default);
+  padding: 8px 4px;
+  border-radius: var(--vl-radius-md);
   cursor: pointer;
-  transition: background var(--vl-ease);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  white-space: nowrap;
+  transition: border-color var(--vl-ease), background var(--vl-ease), color var(--vl-ease);
 }
 
-.vl-mini-btn:hover {
+.vl-editor-action-btn:hover {
+  border-color: var(--vl-outline);
   background: var(--vl-surface-container);
+}
+
+.vl-editor-action-btn.vl-active {
+  border-color: var(--vl-tertiary);
+  background: var(--vl-tertiary-container);
+  color: var(--vl-on-tertiary-container);
+}
+
+.vl-editor-setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.vl-editor-setting-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--vl-on-surface);
+  white-space: nowrap;
+}
+
+.vl-editor-seg {
+  display: inline-flex;
+  align-items: center;
+  background: var(--vl-surface-container);
+  border: 1px solid var(--vl-outline-variant);
+  border-radius: var(--vl-radius-md);
+  padding: 2px;
+  gap: 2px;
+}
+
+.vl-editor-seg-btn {
+  border: 0;
+  background: transparent;
+  color: var(--vl-on-surface-variant);
+  font-family: var(--vl-font-sans);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 5px 12px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background var(--vl-ease), color var(--vl-ease), box-shadow var(--vl-ease);
+}
+
+.vl-editor-seg-btn:hover {
+  color: var(--vl-on-surface);
+}
+
+.vl-editor-seg-btn.vl-active {
+  background: var(--vl-surface-lowest);
+  color: var(--vl-on-surface);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
+}
+
+[data-theme='dark'] .vl-editor-seg-btn.vl-active {
+  background: #3d3932;
+  color: var(--vl-on-surface);
+}
+
+.vl-editor-castling-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.vl-castling-chip {
+  width: 30px;
+  height: 30px;
+  border: 1.5px solid var(--vl-outline-variant);
+  background: var(--vl-surface-low);
+  color: var(--vl-on-surface-variant);
+  border-radius: var(--vl-radius-md);
+  font-family: var(--vl-font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: border-color var(--vl-ease), background var(--vl-ease), color var(--vl-ease), opacity var(--vl-ease);
+}
+
+.vl-castling-chip:hover:not(:disabled) {
+  border-color: var(--vl-outline);
+  color: var(--vl-on-surface);
+}
+
+.vl-castling-chip.vl-active {
+  border-color: var(--vl-tertiary);
+  background: var(--vl-tertiary-container);
+  color: var(--vl-on-tertiary-container);
+}
+
+.vl-castling-chip:disabled {
+  opacity: 0.34;
+  cursor: not-allowed;
+}
+
+.vl-editor-ep-select {
+  height: 30px;
+  min-width: 96px;
+  padding: 0 9px;
+  border: 1.5px solid var(--vl-outline-variant);
+  border-radius: var(--vl-radius-md);
+  background: var(--vl-surface-low);
+  color: var(--vl-on-surface);
+  font-family: var(--vl-font-mono);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.vl-editor-ep-select:focus {
+  outline: none;
+  border-color: var(--vl-tertiary);
+}
+
+.vl-editor-footer-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.vl-editor-rotate-btn {
+  flex: 0 0 auto;
+  padding: 8px 10px;
+}
+
+.vl-editor-done-btn {
+  flex: 1;
+  padding: 8px 12px;
 }
 
 /* Move Navigation Bar */

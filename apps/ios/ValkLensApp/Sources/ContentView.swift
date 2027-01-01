@@ -17,6 +17,7 @@ public struct ContentView: View {
     @State private var showEngineSettings = false
     @State private var showBoardPicker = false
     @State private var showFenPgn = false
+    @State private var editorTool: BoardEditorTool = .move
 
     private var effectiveScheme: ColorScheme {
         vm.themePreference.colorScheme ?? systemScheme
@@ -57,7 +58,11 @@ public struct ContentView: View {
                                     }
                                     .frame(maxWidth: 460)
                                     VStack(spacing: 12) {
-                                        engineCard(fen: fen)
+                                        if vm.editMode {
+                                            boardEditorPanel(position: pos)
+                                        } else {
+                                            engineCard(fen: fen)
+                                        }
                                         fenPgnCard
                                     }
                                     .frame(maxWidth: .infinity)
@@ -67,7 +72,11 @@ public struct ContentView: View {
                                     broadcastBar(tournament: tournament)
                                 }
                                 boardCard(timeline: timeline, position: pos)
-                                engineCard(fen: fen)
+                                if vm.editMode {
+                                    boardEditorPanel(position: pos)
+                                } else {
+                                    engineCard(fen: fen)
+                                }
                                 fenPgnCard
                             }
                         } else {
@@ -150,6 +159,11 @@ public struct ContentView: View {
         }
         .onChange(of: scenePhase) { _, nextPhase in
             vm.setSceneActive(nextPhase == .active)
+        }
+        .onChange(of: vm.editMode) { _, isEditing in
+            if !isEditing {
+                editorTool = .move
+            }
         }
     }
 
@@ -753,6 +767,7 @@ public struct ContentView: View {
                     lastMove: timeline.lastMove,
                     lowConfidenceSquares: vm.lowConfidenceSquares,
                     editMode: vm.editMode,
+                    editorTool: editorTool,
                     showArrows: vm.showBestMoveArrows && vm.engineEnabled && (!vm.threatMode || vm.threatAvailable),
                     threatMode: vm.activeThreatMode,
                     engineLines: vm.stockfish.lines,
@@ -780,7 +795,24 @@ public struct ContentView: View {
                 )
             }
 
-            // Move navigation strip
+            // Move navigation strip (or compact editor tool hint while editing)
+            if vm.editMode {
+                HStack {
+                    Spacer(minLength: 0)
+                    Text(editorTool.hintText)
+                        .font(ValkFont.sans(11))
+                        .foregroundStyle(palette.onSurfaceVariant)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(palette.surfaceLow)
+                .overlay(alignment: .top) {
+                    Rectangle().fill(palette.outlineVariant).frame(height: 1)
+                }
+            } else {
             HStack(spacing: 4) {
                 navBtn("backward.end", disabled: timeline.currentIndex == 0) { vm.navigate(to: 0) }
                 navBtn("chevron.left", disabled: timeline.currentIndex == 0) { vm.navigate(to: timeline.currentIndex - 1) }
@@ -858,6 +890,7 @@ public struct ContentView: View {
             .overlay(alignment: .top) {
                 Rectangle().fill(palette.outlineVariant).frame(height: 1)
             }
+            }
         }
         .background(palette.surfaceLowest)
         .clipShape(RoundedRectangle(cornerRadius: 8))
@@ -877,6 +910,22 @@ public struct ContentView: View {
         }
         .disabled(disabled)
         .buttonStyle(.plain)
+    }
+
+    private func boardEditorPanel(position: ChessPosition) -> some View {
+        BoardEditorPanelView(
+            position: position,
+            editorTool: $editorTool,
+            effectiveScheme: effectiveScheme,
+            palette: palette,
+            onEditPosition: { edited in vm.applyEditedPosition(edited) },
+            onSetTurn: { side in vm.preferredTurn = side },
+            onDone: {
+                vm.editMode = false
+                editorTool = .move
+                vm.syncEngine()
+            }
+        )
     }
 
     // MARK: - Stockfish Card

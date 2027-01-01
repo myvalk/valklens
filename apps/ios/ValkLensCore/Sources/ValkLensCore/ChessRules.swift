@@ -351,6 +351,63 @@ public struct ChessPosition: Equatable, Sendable {
         return kept.isEmpty ? "-" : kept
     }
 
+    public var availableCastlingRights: String {
+        ChessPosition.inferCastling(board: board)
+    }
+
+    public func togglingCastlingRight(_ right: Character) -> ChessPosition {
+        var copy = self
+        let available = copy.availableCastlingRights
+        var set = Set(copy.castling == "-" ? [] : Array(copy.castling))
+        if set.contains(right) {
+            set.remove(right)
+        } else if available.contains(right) {
+            set.insert(right)
+        }
+        let ordered = Array("KQkq").filter { set.contains($0) && available.contains($0) }
+        copy.castling = ordered.isEmpty ? "-" : String(ordered)
+        return copy
+    }
+
+    public var validEnPassantSquares: [Square] {
+        var out: [Square] = []
+        for f in 0..<8 {
+            if turn == .white {
+                // Black pawn on rank 5 (index 4), ranks 6 & 7 (indices 5 & 6) empty
+                if let pSq = Square(file: f, rank: 4),
+                   let epSq = Square(file: f, rank: 5),
+                   let startSq = Square(file: f, rank: 6),
+                   board[pSq.index] == BoardPiece(color: .black, role: .pawn),
+                   board[epSq.index] == nil,
+                   board[startSq.index] == nil {
+                    out.append(epSq)
+                }
+            } else {
+                // White pawn on rank 4 (index 3), ranks 3 & 2 (indices 2 & 1) empty
+                if let pSq = Square(file: f, rank: 3),
+                   let epSq = Square(file: f, rank: 2),
+                   let startSq = Square(file: f, rank: 1),
+                   board[pSq.index] == BoardPiece(color: .white, role: .pawn),
+                   board[epSq.index] == nil,
+                   board[startSq.index] == nil {
+                    out.append(epSq)
+                }
+            }
+        }
+        return out
+    }
+
+    public func withEnPassant(_ square: Square?) -> ChessPosition {
+        var copy = self
+        if let sq = square {
+            let expectedRank = turn == .black ? 2 : 5
+            copy.enPassant = (sq.rank == expectedRank) ? sq : nil
+        } else {
+            copy.enPassant = nil
+        }
+        return copy
+    }
+
     // MARK: - Attack & Legal Move Generation
 
     public func kingSquare(for color: SideColor) -> Square? {
