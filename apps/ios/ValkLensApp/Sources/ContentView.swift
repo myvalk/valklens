@@ -43,12 +43,83 @@ public struct ContentView: View {
                             bannerView(banner)
                         }
 
-                        if vm.detectedBoards.count > 1 {
-                            boardPickerView
-                        }
-
                         if let timeline = vm.timeline, let pos = vm.currentPosition, let fen = vm.currentFEN {
-                            if horizontalSizeClass == .regular {
+                            let hasMultiBroadcast = vm.broadcastTournament != nil && vm.broadcastPairings.count > 1
+                            let hasMultiScan = vm.broadcastTournament == nil && vm.detectedBoards.count > 1
+                            let showingWallOverview = vm.multiBoardView == .wall && !vm.wallFocused && (hasMultiBroadcast || hasMultiScan)
+
+                            if let tournament = vm.broadcastTournament,
+                               horizontalSizeClass != .regular || showingWallOverview || vm.multiBoardView == .feed {
+                                broadcastBar(tournament: tournament)
+                            }
+
+                            if hasMultiScan && (vm.multiBoardView == .stepper || vm.multiBoardView == .dropdown || vm.multiBoardView == .strip || (vm.multiBoardView == .wall && vm.wallFocused)) {
+                                boardPickerView
+                            }
+
+                            if hasMultiBroadcast && vm.multiBoardView == .wall && !vm.wallFocused {
+                                BroadcastCollectionView(
+                                    mode: .wall,
+                                    pairings: vm.broadcastPairings,
+                                    activeBoardNumber: vm.broadcastBoard,
+                                    previewSnapshots: vm.broadcastPreviews,
+                                    palette: palette,
+                                    onRequestPreview: { b in vm.requestBroadcastPreview(boardNumber: b) },
+                                    onSelectBoard: { b in
+                                        vm.wallFocused = true
+                                        vm.selectBroadcastBoard(b)
+                                    }
+                                ) { EmptyView() }
+                            } else if hasMultiBroadcast && vm.multiBoardView == .feed {
+                                BroadcastCollectionView(
+                                    mode: .feed,
+                                    pairings: vm.broadcastPairings,
+                                    activeBoardNumber: vm.broadcastBoard,
+                                    previewSnapshots: vm.broadcastPreviews,
+                                    palette: palette,
+                                    onRequestPreview: { b in vm.requestBroadcastPreview(boardNumber: b) },
+                                    onSelectBoard: { b in vm.selectBroadcastBoard(b) }
+                                ) {
+                                    VStack(spacing: 12) {
+                                        boardCard(timeline: timeline, position: pos)
+                                        if vm.editMode {
+                                            boardEditorPanel(position: pos)
+                                        } else {
+                                            engineCard(fen: fen)
+                                        }
+                                    }
+                                }
+                            } else if hasMultiScan && vm.multiBoardView == .wall && !vm.wallFocused {
+                                ScannedCollectionView(
+                                    mode: .wall,
+                                    boards: vm.detectedBoards,
+                                    selectedIndex: vm.selectedBoardIndex,
+                                    palette: palette,
+                                    describeBoard: describeDetectedBoard,
+                                    onSelectBoard: { idx in
+                                        vm.wallFocused = true
+                                        vm.selectDetectedBoard(at: idx)
+                                    }
+                                ) { EmptyView() }
+                            } else if hasMultiScan && vm.multiBoardView == .feed {
+                                ScannedCollectionView(
+                                    mode: .feed,
+                                    boards: vm.detectedBoards,
+                                    selectedIndex: vm.selectedBoardIndex,
+                                    palette: palette,
+                                    describeBoard: describeDetectedBoard,
+                                    onSelectBoard: { idx in vm.selectDetectedBoard(at: idx) }
+                                ) {
+                                    VStack(spacing: 12) {
+                                        boardCard(timeline: timeline, position: pos)
+                                        if vm.editMode {
+                                            boardEditorPanel(position: pos)
+                                        } else {
+                                            engineCard(fen: fen)
+                                        }
+                                    }
+                                }
+                            } else if horizontalSizeClass == .regular {
                                 HStack(alignment: .top, spacing: 14) {
                                     VStack(spacing: 10) {
                                         if let tournament = vm.broadcastTournament {
@@ -68,15 +139,15 @@ public struct ContentView: View {
                                     .frame(maxWidth: .infinity)
                                 }
                             } else {
-                                if let tournament = vm.broadcastTournament {
-                                    broadcastBar(tournament: tournament)
-                                }
                                 boardCard(timeline: timeline, position: pos)
                                 if vm.editMode {
                                     boardEditorPanel(position: pos)
                                 } else {
                                     engineCard(fen: fen)
                                 }
+                            }
+
+                            if !showingWallOverview && (horizontalSizeClass != .regular || vm.multiBoardView == .feed) {
                                 fenPgnCard
                             }
                         } else {
@@ -577,84 +648,141 @@ public struct ContentView: View {
         return ("Board \(index + 1)\(posHint)", "\(king) \(turn.label) · \(pieceCount) pcs")
     }
 
+    @ViewBuilder
     private var boardPickerView: some View {
         let boards = vm.detectedBoards
         let safeIndex = boards.indices.contains(vm.selectedBoardIndex) ? vm.selectedBoardIndex : 0
         let active = boards[safeIndex]
         let activeDesc = describeDetectedBoard(active, index: safeIndex, total: boards.count)
 
-        return VStack(spacing: 6) {
-            Button {
-                withAnimation(.easeOut(duration: 0.16)) {
-                    showBoardPicker.toggle()
-                }
-            } label: {
-                HStack(spacing: 8) {
-                    if let thumb = active.thumbnail {
-                        Image(uiImage: thumb)
-                            .resizable()
-                            .scaledToFill()
-                            .frame(width: 24, height: 24)
-                            .clipShape(RoundedRectangle(cornerRadius: 4))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 4)
-                                    .stroke(palette.outlineVariant, lineWidth: 0.75)
-                            )
+        if vm.multiBoardView == .wall && vm.wallFocused {
+            HStack(spacing: 8) {
+                Button {
+                    vm.wallFocused = false
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.left")
+                            .font(.system(size: 11.5, weight: .semibold))
+                        Text("All \(boards.count) boards")
+                            .font(ValkFont.sans(12, weight: .semibold))
                     }
-
-                    HStack(spacing: 6) {
-                        Text(activeDesc.title)
-                            .font(ValkFont.sans(12.5, weight: .semibold))
-                            .foregroundStyle(palette.onSurface)
-                        Text(activeDesc.meta)
-                            .font(ValkFont.mono(11))
-                            .foregroundStyle(palette.onSurfaceVariant)
-                            .lineLimit(1)
-                    }
-
-                    Spacer(minLength: 4)
-
-                    Text("\(boards.count) boards")
-                        .font(ValkFont.mono(10.5))
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2)
-                        .background(palette.tertiaryContainer)
-                        .foregroundStyle(palette.onTertiaryContainer)
-                        .clipShape(Capsule())
-
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(palette.onSurfaceVariant)
-                        .rotationEffect(.degrees(showBoardPicker ? 180 : 0))
+                    .foregroundStyle(palette.onSurface)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(palette.surfaceLowest)
+                    .clipShape(RoundedRectangle(cornerRadius: 7))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 7)
+                            .stroke(palette.outlineVariant, lineWidth: 1)
+                    )
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 7)
-                .background(palette.surfaceLowest)
-                .clipShape(RoundedRectangle(cornerRadius: 8))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8)
-                        .stroke(showBoardPicker ? palette.tertiary : palette.outlineVariant, lineWidth: 1)
-                )
+                .buttonStyle(.plain)
+
+                Spacer(minLength: 4)
+
+                Text(activeDesc.title)
+                    .font(ValkFont.sans(12, weight: .semibold))
+                    .foregroundStyle(palette.onSurfaceVariant)
             }
-            .buttonStyle(.plain)
+        } else if vm.multiBoardView == .strip {
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 7) {
+                        ForEach(Array(boards.enumerated()), id: \.element.id) { idx, item in
+                            let desc = describeDetectedBoard(item, index: idx, total: boards.count)
+                            let selected = idx == safeIndex
+                            Button {
+                                vm.selectDetectedBoard(at: idx)
+                            } label: {
+                                HStack(spacing: 8) {
+                                    if let thumb = item.thumbnail {
+                                        Image(uiImage: thumb)
+                                            .resizable()
+                                            .scaledToFill()
+                                            .frame(width: 34, height: 34)
+                                            .clipShape(RoundedRectangle(cornerRadius: 4))
+                                            .overlay(
+                                                RoundedRectangle(cornerRadius: 4)
+                                                    .stroke(palette.outlineVariant, lineWidth: 0.75)
+                                            )
+                                    } else {
+                                        MiniChessboardView(
+                                            position: ChessPosition.parse(fen: item.output.fen),
+                                            orientation: item.output.orientation,
+                                            palette: palette
+                                        )
+                                        .frame(width: 34, height: 34)
+                                    }
 
-            if showBoardPicker {
-                VStack(spacing: 4) {
-                    ForEach(Array(boards.enumerated()), id: \.element.id) { idx, item in
-                        let desc = describeDetectedBoard(item, index: idx, total: boards.count)
-                        let selected = idx == safeIndex
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(desc.title)
+                                            .font(ValkFont.sans(11.5, weight: .semibold))
+                                            .foregroundStyle(palette.onSurface)
+                                            .lineLimit(1)
+                                        Text(desc.meta)
+                                            .font(ValkFont.mono(10.5))
+                                            .foregroundStyle(palette.onSurfaceVariant)
+                                            .lineLimit(1)
+                                    }
+                                }
+                                .frame(width: 150, alignment: .leading)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 6)
+                                .background(selected ? palette.tertiaryContainer : palette.surfaceLowest)
+                                .clipShape(RoundedRectangle(cornerRadius: 8))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 8)
+                                        .stroke(
+                                            selected ? palette.tertiary : palette.outlineVariant,
+                                            lineWidth: selected ? 1.5 : 1
+                                        )
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .id(idx)
+                        }
+                    }
+                }
+                .onChange(of: safeIndex) { _, next in
+                    withAnimation(.easeOut(duration: 0.2)) {
+                        proxy.scrollTo(next, anchor: .center)
+                    }
+                }
+            }
+        } else {
+            VStack(spacing: 6) {
+                if vm.multiBoardView == .stepper {
+                    HStack(spacing: 5) {
                         Button {
-                            vm.selectDetectedBoard(at: idx)
-                            withAnimation(.easeOut(duration: 0.14)) {
-                                showBoardPicker = false
+                            showBoardPicker = false
+                            if safeIndex > 0 { vm.selectDetectedBoard(at: safeIndex - 1) }
+                        } label: {
+                            Image(systemName: "chevron.left")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(palette.onSurface)
+                                .opacity(safeIndex <= 0 ? 0.3 : 1.0)
+                                .frame(width: 30, height: 30)
+                                .background(palette.surfaceLow)
+                                .clipShape(RoundedRectangle(cornerRadius: 6))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 6)
+                                        .stroke(palette.outlineVariant, lineWidth: 1)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(safeIndex <= 0)
+
+                        Button {
+                            withAnimation(.easeOut(duration: 0.16)) {
+                                showBoardPicker.toggle()
                             }
                         } label: {
-                            HStack(spacing: 10) {
-                                if let thumb = item.thumbnail {
+                            HStack(spacing: 8) {
+                                if let thumb = active.thumbnail {
                                     Image(uiImage: thumb)
                                         .resizable()
                                         .scaledToFill()
-                                        .frame(width: 38, height: 38)
+                                        .frame(width: 24, height: 24)
                                         .clipShape(RoundedRectangle(cornerRadius: 4))
                                         .overlay(
                                             RoundedRectangle(cornerRadius: 4)
@@ -662,42 +790,187 @@ public struct ContentView: View {
                                         )
                                 }
 
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(desc.title)
-                                        .font(ValkFont.sans(12.5, weight: .semibold))
-                                        .foregroundStyle(palette.onSurface)
-                                    Text(desc.meta)
-                                        .font(ValkFont.mono(11))
+                                VStack(alignment: .leading, spacing: 1) {
+                                    HStack(spacing: 4) {
+                                        Text(activeDesc.title)
+                                            .font(ValkFont.sans(12, weight: .semibold))
+                                            .foregroundStyle(palette.onSurface)
+                                            .lineLimit(1)
+                                        Text("(\(safeIndex + 1)/\(boards.count))")
+                                            .font(ValkFont.mono(10.5))
+                                            .foregroundStyle(palette.onSurfaceVariant)
+                                    }
+                                    Text(activeDesc.meta)
+                                        .font(ValkFont.mono(10.5))
                                         .foregroundStyle(palette.onSurfaceVariant)
+                                        .lineLimit(1)
                                 }
-
-                                Spacer(minLength: 4)
-
-                                if selected {
-                                    Image(systemName: "checkmark")
-                                        .font(.system(size: 12, weight: .semibold))
-                                        .foregroundStyle(palette.tertiary)
-                                }
+                                Spacer(minLength: 2)
                             }
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 6)
-                            .background(selected ? palette.tertiaryContainer : .clear)
-                            .clipShape(RoundedRectangle(cornerRadius: 6))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 6)
-                                    .stroke(selected ? palette.tertiary.opacity(0.45) : .clear, lineWidth: 1)
-                            )
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+
+                        Button {
+                            showBoardPicker = false
+                            if safeIndex + 1 < boards.count { vm.selectDetectedBoard(at: safeIndex + 1) }
+                        } label: {
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(palette.onSurface)
+                                .opacity(safeIndex + 1 >= boards.count ? 0.3 : 1.0)
+                                .frame(width: 30, height: 30)
+                                .background(palette.surfaceLow)
+                                .clipShape(RoundedRectangle(cornerRadius: 6))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 6)
+                                        .stroke(palette.outlineVariant, lineWidth: 1)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(safeIndex + 1 >= boards.count)
                     }
+                    .padding(5)
+                    .background(palette.surfaceLowest)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8)
+                            .stroke(showBoardPicker ? palette.tertiary : palette.outlineVariant, lineWidth: 1)
+                    )
+
+                    if boards.count <= 12 {
+                        HStack(spacing: 5) {
+                            ForEach(0..<boards.count, id: \.self) { idx in
+                                let selected = idx == safeIndex
+                                Button {
+                                    showBoardPicker = false
+                                    vm.selectDetectedBoard(at: idx)
+                                } label: {
+                                    Capsule()
+                                        .fill(selected ? palette.tertiary : palette.outlineVariant)
+                                        .frame(width: selected ? 18 : 6, height: 5)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                } else {
+                    Button {
+                        withAnimation(.easeOut(duration: 0.16)) {
+                            showBoardPicker.toggle()
+                        }
+                    } label: {
+                        HStack(spacing: 8) {
+                            if let thumb = active.thumbnail {
+                                Image(uiImage: thumb)
+                                    .resizable()
+                                    .scaledToFill()
+                                    .frame(width: 24, height: 24)
+                                    .clipShape(RoundedRectangle(cornerRadius: 4))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 4)
+                                            .stroke(palette.outlineVariant, lineWidth: 0.75)
+                                    )
+                            }
+
+                            HStack(spacing: 6) {
+                                Text(activeDesc.title)
+                                    .font(ValkFont.sans(12.5, weight: .semibold))
+                                    .foregroundStyle(palette.onSurface)
+                                Text(activeDesc.meta)
+                                    .font(ValkFont.mono(11))
+                                    .foregroundStyle(palette.onSurfaceVariant)
+                                    .lineLimit(1)
+                            }
+
+                            Spacer(minLength: 4)
+
+                            Text("\(boards.count) boards")
+                                .font(ValkFont.mono(10.5))
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(palette.tertiaryContainer)
+                                .foregroundStyle(palette.onTertiaryContainer)
+                                .clipShape(Capsule())
+
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(palette.onSurfaceVariant)
+                                .rotationEffect(.degrees(showBoardPicker ? 180 : 0))
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .background(palette.surfaceLowest)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8)
+                                .stroke(showBoardPicker ? palette.tertiary : palette.outlineVariant, lineWidth: 1)
+                        )
+                    }
+                    .buttonStyle(.plain)
                 }
-                .padding(6)
-                .background(palette.surfaceLowest)
-                .clipShape(RoundedRectangle(cornerRadius: 8))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8)
-                        .stroke(palette.outlineVariant, lineWidth: 1)
-                )
+
+                if showBoardPicker {
+                    VStack(spacing: 4) {
+                        ForEach(Array(boards.enumerated()), id: \.element.id) { idx, item in
+                            let desc = describeDetectedBoard(item, index: idx, total: boards.count)
+                            let selected = idx == safeIndex
+                            Button {
+                                vm.selectDetectedBoard(at: idx)
+                                withAnimation(.easeOut(duration: 0.14)) {
+                                    showBoardPicker = false
+                                }
+                            } label: {
+                                HStack(spacing: 10) {
+                                    if let thumb = item.thumbnail {
+                                        Image(uiImage: thumb)
+                                            .resizable()
+                                            .scaledToFill()
+                                            .frame(width: 38, height: 38)
+                                            .clipShape(RoundedRectangle(cornerRadius: 4))
+                                            .overlay(
+                                                RoundedRectangle(cornerRadius: 4)
+                                                    .stroke(palette.outlineVariant, lineWidth: 0.75)
+                                            )
+                                    }
+
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(desc.title)
+                                            .font(ValkFont.sans(12.5, weight: .semibold))
+                                            .foregroundStyle(palette.onSurface)
+                                        Text(desc.meta)
+                                            .font(ValkFont.mono(11))
+                                            .foregroundStyle(palette.onSurfaceVariant)
+                                    }
+
+                                    Spacer(minLength: 4)
+
+                                    if selected {
+                                        Image(systemName: "checkmark")
+                                            .font(.system(size: 12, weight: .semibold))
+                                            .foregroundStyle(palette.tertiary)
+                                    }
+                                }
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 6)
+                                .background(selected ? palette.tertiaryContainer : .clear)
+                                .clipShape(RoundedRectangle(cornerRadius: 6))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 6)
+                                        .stroke(selected ? palette.tertiary.opacity(0.45) : .clear, lineWidth: 1)
+                                )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(6)
+                    .background(palette.surfaceLowest)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8)
+                            .stroke(palette.outlineVariant, lineWidth: 1)
+                    )
+                }
             }
         }
     }
@@ -713,7 +986,11 @@ public struct ContentView: View {
             isGameLive: vm.liveGame?.live ?? false,
             gameResult: vm.liveGame?.result ?? vm.activeBroadcastPairing?.result,
             isLoading: vm.broadcastLoading,
+            viewMode: vm.multiBoardView,
+            previewSnapshots: vm.broadcastPreviews,
+            wallFocused: vm.wallFocused,
             palette: palette,
+            onShowWall: { vm.wallFocused = false },
             onSelectRound: { round in vm.selectBroadcastRound(round) },
             onSelectBoard: { board in vm.selectBroadcastBoard(board) },
             onChangeBroadcast: { vm.openBroadcastSheet() }
@@ -1480,6 +1757,12 @@ public struct ContentView: View {
                     Picker("Theme", selection: $vm.themePreference) {
                         ForEach(ThemePreference.allCases) { pref in
                             Text(pref.label).tag(pref)
+                        }
+                    }
+
+                    Picker("Multi-board view", selection: $vm.multiBoardView) {
+                        ForEach(MultiBoardViewMode.allCases) { mode in
+                            Text(mode.label).tag(mode)
                         }
                     }
                 }
