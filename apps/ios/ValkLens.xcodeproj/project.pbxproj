@@ -19,6 +19,7 @@
 		A10000100000000000000001 /* CameraPickerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000100000000000000001 /* CameraPickerView.swift */; };
 		A10000110000000000000001 /* BroadcastViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000110000000000000001 /* BroadcastViews.swift */; };
 		A10000120000000000000001 /* BoardEditorViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000120000000000000001 /* BoardEditorViews.swift */; };
+		A10000130000000000000001 /* MultiBoardViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000130000000000000001 /* MultiBoardViews.swift */; };
 		A10000200000000000000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B10000200000000000000001 /* Assets.xcassets */; };
 		A10000210000000000000001 /* Fraunces-SemiBold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = B10000210000000000000001 /* Fraunces-SemiBold.ttf */; };
 		A10000220000000000000001 /* PlusJakartaSans-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = B10000220000000000000001 /* PlusJakartaSans-Regular.ttf */; };
@@ -45,6 +46,7 @@
 		B10000100000000000000001 /* CameraPickerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraPickerView.swift; sourceTree = "<group>"; };
 		B10000110000000000000001 /* BroadcastViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BroadcastViews.swift; sourceTree = "<group>"; };
 		B10000120000000000000001 /* BoardEditorViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BoardEditorViews.swift; sourceTree = "<group>"; };
+		B10000130000000000000001 /* MultiBoardViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MultiBoardViews.swift; sourceTree = "<group>"; };
 		B10000190000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		B10000200000000000000001 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		B10000210000000000000001 /* Fraunces-SemiBold.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "Fraunces-SemiBold.ttf"; sourceTree = "<group>"; };
@@ -111,6 +113,7 @@
 				B10000100000000000000001 /* CameraPickerView.swift */,
 				B10000110000000000000001 /* BroadcastViews.swift */,
 				B10000120000000000000001 /* BoardEditorViews.swift */,
+				B10000130000000000000001 /* MultiBoardViews.swift */,
 			);
 			path = Sources;
 			sourceTree = "<group>";
@@ -246,6 +249,7 @@
 				A10000100000000000000001 /* CameraPickerView.swift in Sources */,
 				A10000110000000000000001 /* BroadcastViews.swift in Sources */,
 				A10000120000000000000001 /* BoardEditorViews.swift in Sources */,
+				A10000130000000000000001 /* MultiBoardViews.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -355,7 +359,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.10.0;
+				MARKETING_VERSION = 0.11.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.myvalk.valklens;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -380,7 +384,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.10.0;
+				MARKETING_VERSION = 0.11.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.myvalk.valklens;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";

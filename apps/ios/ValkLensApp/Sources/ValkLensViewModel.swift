@@ -125,6 +125,26 @@ public struct ScanBanner: Equatable {
     public let showCropAction: Bool
 }
 
+public enum MultiBoardViewMode: String, CaseIterable, Identifiable {
+    case stepper
+    case dropdown
+    case strip
+    case feed
+    case wall
+
+    public var id: String { rawValue }
+
+    public var label: String {
+        switch self {
+        case .stepper: return "Stepper (‹ ›)"
+        case .dropdown: return "Dropdown"
+        case .strip: return "Horizontal strip"
+        case .feed: return "Vertical feed"
+        case .wall: return "2-column wall"
+        }
+    }
+}
+
 public struct DetectedBoardItem: Identifiable {
     public let id: Int
     public let output: BoardRecognitionOutput
@@ -163,6 +183,8 @@ public final class ValkLensViewModel {
     public var broadcastPairings: [BroadcastPairing] = []
     public var broadcastBoard: Int = 1
     public var liveGame: BroadcastGameSnapshot?
+    public var broadcastPreviews: [Int: BroadcastGameSnapshot] = [:]
+    public var wallFocused: Bool = false
     public var isFollowingLive: Bool = true
     public var unseenLiveMoves: Int = 0
     public var broadcastLoading: Bool = false
@@ -175,6 +197,14 @@ public final class ValkLensViewModel {
     // Preferences
     public var themePreference: ThemePreference {
         didSet { UserDefaults.standard.set(themePreference.rawValue, forKey: "vl_theme") }
+    }
+    public var multiBoardView: MultiBoardViewMode {
+        didSet {
+            UserDefaults.standard.set(multiBoardView.rawValue, forKey: "vl_multi_board_view")
+            if multiBoardView == .wall {
+                wallFocused = false
+            }
+        }
     }
     public var autoRunEngine: Bool {
         didSet { UserDefaults.standard.set(autoRunEngine, forKey: "vl_auto_engine") }
@@ -215,11 +245,13 @@ public final class ValkLensViewModel {
     private let soundPlayer = MoveSoundPlayer()
     private var broadcastEtag: String?
     private var broadcastPollTask: Task<Void, Never>?
+    private var previewInFlight: Set<String> = []
     private var isSceneActive = true
 
     public init() {
         let d = UserDefaults.standard
         self.themePreference = ThemePreference(rawValue: d.string(forKey: "vl_theme") ?? "") ?? .system
+        self.multiBoardView = MultiBoardViewMode(rawValue: d.string(forKey: "vl_multi_board_view") ?? "") ?? .stepper
         self.autoRunEngine = d.object(forKey: "vl_auto_engine") as? Bool ?? false
         self.showBestMoveArrows = d.object(forKey: "vl_arrows") as? Bool ?? true
         self.moveSounds = d.object(forKey: "vl_move_sounds") as? Bool ?? false
@@ -340,9 +372,12 @@ public final class ValkLensViewModel {
     public func exitBroadcast() {
         broadcastPollTask?.cancel()
         broadcastPollTask = nil
+        previewInFlight.removeAll()
         broadcastTournament = nil
         broadcastPairings = []
         liveGame = nil
+        broadcastPreviews = [:]
+        wallFocused = false
         broadcastEtag = nil
         isFollowingLive = true
         unseenLiveMoves = 0
@@ -390,6 +425,9 @@ public final class ValkLensViewModel {
                 broadcastRound = chosenRound
                 broadcastPairings = pairings
                 broadcastBoard = defaultBoard
+                previewInFlight.removeAll()
+                broadcastPreviews = [:]
+                wallFocused = false
                 lastBroadcastInput = "https://view.livechesscloud.com/#\(tournament.id)"
                 detectedBoards = []
                 selectedBoardIndex = 0
@@ -447,6 +485,9 @@ public final class ValkLensViewModel {
                 broadcastRound = roundNumber
                 broadcastPairings = pairings
                 broadcastBoard = nextBoard
+                previewInFlight.removeAll()
+                broadcastPreviews = [:]
+                wallFocused = false
                 editMode = false
                 isFollowingLive = true
                 unseenLiveMoves = 0
@@ -517,8 +558,38 @@ public final class ValkLensViewModel {
         syncEngine()
     }
 
+    public func requestBroadcastPreview(boardNumber: Int) {
+        guard let tournament = broadcastTournament else { return }
+        guard broadcastPreviews[boardNumber] == nil else { return }
+        let key = "\(tournament.id):\(broadcastRound):\(boardNumber)"
+        guard !previewInFlight.contains(key) else { return }
+        previewInFlight.insert(key)
+
+        let tournamentID = tournament.id
+        let roundNum = broadcastRound
+
+        Task {
+            do {
+                let res = try await LiveChessCloud.pollGame(
+                    broadcastID: tournamentID,
+                    roundNumber: roundNum,
+                    boardNumber: boardNumber
+                )
+                guard broadcastTournament?.id == tournamentID, broadcastRound == roundNum else {
+                    return
+                }
+                if let snap = res.snapshot {
+                    broadcastPreviews[boardNumber] = snap
+                }
+            } catch {
+                previewInFlight.remove(key)
+            }
+        }
+    }
+
     private func applyInitialLiveSnapshot(_ snap: BroadcastGameSnapshot) {
         liveGame = snap
+        broadcastPreviews[broadcastBoard] = snap
         broadcastEtag = snap.etag
         timeline = snap.timeline
         scannedBaseFEN = ChessPosition.startFEN
@@ -575,6 +646,7 @@ public final class ValkLensViewModel {
                         let prevMoves = self.liveGame?.moveCount ?? 0
                         let delta = max(0, snap.moveCount - prevMoves)
                         self.liveGame = snap
+                        self.broadcastPreviews[board] = snap
                         self.broadcastEtag = snap.etag
 
                         // Keep the pairing row's live/result status fresh
@@ -740,6 +812,7 @@ public final class ValkLensViewModel {
             }
             detectedBoards = items
             selectedBoardIndex = 0
+            wallFocused = false
             applyScanOutput(items[0].output)
         } catch {
             isScanning = false

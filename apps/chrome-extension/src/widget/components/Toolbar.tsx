@@ -10,7 +10,11 @@ import {
   Upload,
 } from 'lucide-react';
 import type { SideColor } from '@valklens/core';
-import type { ThemePreference, ValkLensSettings } from '../storage';
+import type {
+  MultiBoardViewMode,
+  ThemePreference,
+  ValkLensSettings,
+} from '../storage';
 
 interface ToolbarProps {
   hasBoard: boolean;
@@ -234,6 +238,25 @@ export function Toolbar({
               <option value="system">Match system</option>
               <option value="light">Atelier light</option>
               <option value="dark">Atelier dark</option>
+            </select>
+          </label>
+
+          <label className="vl-setting-row">
+            <span>Multi-board view</span>
+            <select
+              className="vl-setting-select"
+              value={settings.multiBoardView}
+              onChange={(e) =>
+                onUpdateSettings({
+                  multiBoardView: e.target.value as MultiBoardViewMode,
+                })
+              }
+            >
+              <option value="stepper">Stepper (‹ ›)</option>
+              <option value="dropdown">Dropdown</option>
+              <option value="strip">Horizontal strip</option>
+              <option value="feed">Vertical feed</option>
+              <option value="wall">2-column wall</option>
             </select>
           </label>
 

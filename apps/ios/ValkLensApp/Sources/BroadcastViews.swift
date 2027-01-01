@@ -229,7 +229,11 @@ struct BroadcastBarView: View {
     let isGameLive: Bool
     let gameResult: String?
     let isLoading: Bool
+    let viewMode: MultiBoardViewMode
+    let previewSnapshots: [Int: BroadcastGameSnapshot]
+    let wallFocused: Bool
     let palette: ValkPalette
+    let onShowWall: () -> Void
     let onSelectRound: (Int) -> Void
     let onSelectBoard: (Int) -> Void
     let onChangeBroadcast: () -> Void
@@ -237,8 +241,12 @@ struct BroadcastBarView: View {
     @State private var collapsed = false
     @State private var showBoardSheet = false
 
+    private var activeIndex: Int {
+        max(0, pairings.firstIndex(where: { $0.boardNumber == boardNumber }) ?? 0)
+    }
+
     private var activePairing: BroadcastPairing? {
-        pairings.first(where: { $0.boardNumber == boardNumber }) ?? pairings.first
+        pairings.indices.contains(activeIndex) ? pairings[activeIndex] : pairings.first
     }
 
     var body: some View {
@@ -339,81 +347,149 @@ struct BroadcastBarView: View {
             }
 
             if !collapsed {
-            HStack(spacing: 6) {
-                Menu {
-                    ForEach(tournament.rounds) { r in
-                        Button {
-                            onSelectRound(r.roundNumber)
-                        } label: {
-                            let label = "Round \(r.roundNumber)\(r.liveCount > 0 ? " ●" : "")"
-                            if r.roundNumber == roundNumber {
-                                Label(label, systemImage: "checkmark")
-                            } else {
-                                Text(label)
+                switch viewMode {
+                case .dropdown:
+                    HStack(spacing: 6) {
+                        roundMenu
+                        dropdownTrigger
+                    }
+                case .stepper:
+                    VStack(spacing: 6) {
+                        HStack(spacing: 6) {
+                            roundMenu
+                            stepperControl
+                        }
+                        if pairings.count > 1 && pairings.count <= 12 {
+                            HStack(spacing: 5) {
+                                ForEach(pairings) { p in
+                                    let active = p.boardNumber == boardNumber
+                                    Button {
+                                        onSelectBoard(p.boardNumber)
+                                    } label: {
+                                        Capsule()
+                                            .fill(active ? palette.tertiary : palette.outlineVariant)
+                                            .frame(width: active ? 18 : 6, height: 5)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel("Board \(p.boardNumber)")
+                                }
                             }
                         }
                     }
-                } label: {
-                    HStack(spacing: 4) {
-                        Text("R\(roundNumber)")
-                            .font(ValkFont.mono(11.5))
-                            .foregroundStyle(palette.onSurface)
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 9.5, weight: .semibold))
-                            .foregroundStyle(palette.onSurfaceVariant)
-                    }
-                    .padding(.horizontal, 8)
-                    .frame(height: 30)
-                    .background(palette.surfaceLow)
-                    .clipShape(RoundedRectangle(cornerRadius: 6))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 6)
-                            .stroke(palette.outlineVariant, lineWidth: 1)
-                    )
-                }
-                .fixedSize()
-
-                Button {
-                    showBoardSheet = true
-                } label: {
+                case .strip:
                     HStack(spacing: 6) {
-                        Text("Bd \(boardNumber)")
-                            .font(ValkFont.mono(11))
-                            .foregroundStyle(palette.tertiary)
+                        roundMenu
+                        ScrollViewReader { proxy in
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 6) {
+                                    ForEach(pairings) { p in
+                                        let active = p.boardNumber == boardNumber
+                                        let snap = previewSnapshots[p.boardNumber]
+                                        Button {
+                                            onSelectBoard(p.boardNumber)
+                                        } label: {
+                                            HStack(spacing: 6) {
+                                                if let pos = snap?.timeline.currentPosition {
+                                                    MiniChessboardView(
+                                                        position: pos,
+                                                        orientation: .white,
+                                                        palette: palette
+                                                    )
+                                                    .frame(width: 28, height: 28)
+                                                }
+                                                VStack(alignment: .leading, spacing: 1) {
+                                                    HStack(spacing: 4) {
+                                                        Text("Bd \(p.boardNumber)")
+                                                            .font(ValkFont.mono(10.5))
+                                                            .foregroundStyle(palette.tertiary)
+                                                        Spacer(minLength: 2)
+                                                        if p.live {
+                                                            LivePulseDot()
+                                                        } else if let res = p.result {
+                                                            Text(res)
+                                                                .font(ValkFont.mono(10))
+                                                                .foregroundStyle(palette.onSurfaceVariant)
+                                                        }
+                                                    }
+                                                    Text(p.shortPairingLabel)
+                                                        .font(ValkFont.sans(10.5, weight: .medium))
+                                                        .foregroundStyle(palette.onSurface)
+                                                        .lineLimit(1)
+                                                        .truncationMode(.tail)
+                                                }
+                                            }
+                                            .frame(width: 148, alignment: .leading)
+                                            .padding(.horizontal, 7)
+                                            .padding(.vertical, 5)
+                                            .background(active ? palette.tertiaryContainer : palette.surfaceLow)
+                                            .clipShape(RoundedRectangle(cornerRadius: 7))
+                                            .overlay(
+                                                RoundedRectangle(cornerRadius: 7)
+                                                    .stroke(
+                                                        active ? palette.tertiary : palette.outlineVariant,
+                                                        lineWidth: active ? 1.5 : 1
+                                                    )
+                                            )
+                                        }
+                                        .buttonStyle(.plain)
+                                        .id(p.boardNumber)
+                                    }
+                                }
+                            }
+                            .onChange(of: boardNumber) { _, next in
+                                withAnimation(.easeOut(duration: 0.2)) {
+                                    proxy.scrollTo(next, anchor: .center)
+                                }
+                            }
+                        }
+                    }
+                case .feed:
+                    HStack(spacing: 8) {
+                        roundMenu
+                        Text("\(pairings.count) boards · Vertical feed (Bd \(boardNumber))")
+                            .font(ValkFont.sans(11.5))
+                            .foregroundStyle(palette.onSurfaceVariant)
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
+                    }
+                case .wall:
+                    HStack(spacing: 8) {
+                        roundMenu
+                        if wallFocused {
+                            Button(action: onShowWall) {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "arrow.left")
+                                        .font(.system(size: 11, weight: .semibold))
+                                    Text("All \(pairings.count) boards")
+                                        .font(ValkFont.sans(11.5, weight: .semibold))
+                                }
+                                .foregroundStyle(palette.onSurface)
+                                .padding(.horizontal, 9)
+                                .frame(height: 30)
+                                .background(palette.surfaceLow)
+                                .clipShape(RoundedRectangle(cornerRadius: 6))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 6)
+                                        .stroke(palette.outlineVariant, lineWidth: 1)
+                                )
+                            }
+                            .buttonStyle(.plain)
                             .fixedSize()
 
-                        Text(activePairing?.shortPairingLabel ?? "Select board")
-                            .font(ValkFont.sans(12, weight: .medium))
-                            .foregroundStyle(palette.onSurface)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-
-                        Spacer(minLength: 4)
-
-                        if activePairing?.live == true {
-                            LivePulseDot()
-                        } else if let res = activePairing?.result {
-                            Text(res)
-                                .font(ValkFont.mono(10.5))
+                            Text("Bd \(boardNumber) · \(activePairing?.shortPairingLabel ?? "")")
+                                .font(ValkFont.sans(11.5, weight: .medium))
                                 .foregroundStyle(palette.onSurfaceVariant)
-                                .fixedSize()
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                        } else {
+                            Text("\(pairings.count) boards · Tap any game to analyze")
+                                .font(ValkFont.sans(11.5))
+                                .foregroundStyle(palette.onSurfaceVariant)
+                                .lineLimit(1)
                         }
-
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(palette.onSurfaceVariant)
+                        Spacer(minLength: 0)
                     }
-                    .padding(.horizontal, 9)
-                    .frame(height: 30)
-                    .background(palette.surfaceLow)
-                    .clipShape(RoundedRectangle(cornerRadius: 6))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 6)
-                            .stroke(palette.outlineVariant, lineWidth: 1)
-                    )
                 }
-                .buttonStyle(.plain)
-            }
             }
         }
         .padding(.horizontal, 10)
@@ -438,6 +514,149 @@ struct BroadcastBarView: View {
             )
             .presentationDetents([.medium, .large])
         }
+    }
+
+    private var roundMenu: some View {
+        Menu {
+            ForEach(tournament.rounds) { r in
+                Button {
+                    onSelectRound(r.roundNumber)
+                } label: {
+                    let label = "Round \(r.roundNumber)\(r.liveCount > 0 ? " ●" : "")"
+                    if r.roundNumber == roundNumber {
+                        Label(label, systemImage: "checkmark")
+                    } else {
+                        Text(label)
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Text("R\(roundNumber)")
+                    .font(ValkFont.mono(11.5))
+                    .foregroundStyle(palette.onSurface)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(palette.onSurfaceVariant)
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 30)
+            .background(palette.surfaceLow)
+            .clipShape(RoundedRectangle(cornerRadius: 6))
+            .overlay(
+                RoundedRectangle(cornerRadius: 6)
+                    .stroke(palette.outlineVariant, lineWidth: 1)
+            )
+        }
+        .fixedSize()
+    }
+
+    private var dropdownTrigger: some View {
+        Button {
+            showBoardSheet = true
+        } label: {
+            HStack(spacing: 6) {
+                Text("Bd \(boardNumber)")
+                    .font(ValkFont.mono(11))
+                    .foregroundStyle(palette.tertiary)
+                    .fixedSize()
+
+                Text(activePairing?.shortPairingLabel ?? "Select board")
+                    .font(ValkFont.sans(12, weight: .medium))
+                    .foregroundStyle(palette.onSurface)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+
+                Spacer(minLength: 4)
+
+                if activePairing?.live == true {
+                    LivePulseDot()
+                } else if let res = activePairing?.result {
+                    Text(res)
+                        .font(ValkFont.mono(10.5))
+                        .foregroundStyle(palette.onSurfaceVariant)
+                        .fixedSize()
+                }
+
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(palette.onSurfaceVariant)
+            }
+            .padding(.horizontal, 9)
+            .frame(height: 30)
+            .background(palette.surfaceLow)
+            .clipShape(RoundedRectangle(cornerRadius: 6))
+            .overlay(
+                RoundedRectangle(cornerRadius: 6)
+                    .stroke(palette.outlineVariant, lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var stepperControl: some View {
+        HStack(spacing: 4) {
+            Button {
+                if activeIndex > 0 {
+                    onSelectBoard(pairings[activeIndex - 1].boardNumber)
+                }
+            } label: {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(palette.onSurface)
+                    .opacity(activeIndex <= 0 ? 0.3 : 1.0)
+                    .frame(width: 26, height: 28)
+            }
+            .buttonStyle(.plain)
+            .disabled(activeIndex <= 0)
+            .accessibilityLabel("Previous board")
+
+            Button {
+                showBoardSheet = true
+            } label: {
+                HStack(spacing: 5) {
+                    Text("Bd \(boardNumber)")
+                        .font(ValkFont.mono(11))
+                        .foregroundStyle(palette.tertiary)
+                        .fixedSize()
+                    Text("(\(activeIndex + 1)/\(max(1, pairings.count)))")
+                        .font(ValkFont.mono(10.5))
+                        .foregroundStyle(palette.onSurfaceVariant)
+                        .fixedSize()
+                    Text(activePairing?.shortPairingLabel ?? "")
+                        .font(ValkFont.sans(11.5, weight: .medium))
+                        .foregroundStyle(palette.onSurface)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                if activeIndex + 1 < pairings.count {
+                    onSelectBoard(pairings[activeIndex + 1].boardNumber)
+                }
+            } label: {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(palette.onSurface)
+                    .opacity(activeIndex + 1 >= pairings.count ? 0.3 : 1.0)
+                    .frame(width: 26, height: 28)
+            }
+            .buttonStyle(.plain)
+            .disabled(activeIndex + 1 >= pairings.count)
+            .accessibilityLabel("Next board")
+        }
+        .padding(.horizontal, 2)
+        .frame(height: 30)
+        .background(palette.surfaceLow)
+        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .overlay(
+            RoundedRectangle(cornerRadius: 6)
+                .stroke(palette.outlineVariant, lineWidth: 1)
+        )
     }
 }
 

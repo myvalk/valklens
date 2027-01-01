@@ -3,10 +3,12 @@ import type { ValkLensScanResult } from './vision/recognizer';
 
 export type ScanMode = 'auto' | 'select' | 'screen' | 'upload';
 export type ThemePreference = 'system' | 'light' | 'dark';
+export type MultiBoardViewMode = 'stepper' | 'dropdown' | 'strip' | 'feed' | 'wall';
 
 export interface ValkLensSettings {
   defaultScanMode: ScanMode;
   theme: ThemePreference;
+  multiBoardView: MultiBoardViewMode;
   autoRunEngine: boolean;
   engineDepth: number;
   infiniteAnalysis: boolean;
@@ -39,6 +41,7 @@ export interface TabWorkspaceState {
 export const DEFAULT_SETTINGS: ValkLensSettings = {
   defaultScanMode: 'auto',
   theme: 'system',
+  multiBoardView: 'stepper',
   autoRunEngine: false,
   engineDepth: 16,
   infiniteAnalysis: false,
