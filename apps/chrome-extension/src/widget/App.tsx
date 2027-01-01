@@ -76,6 +76,10 @@ import {
   describeEditorTool,
   type EditorTool,
 } from './components/BoardEditorPanel';
+import {
+  BroadcastCollectionView,
+  ScannedCollectionView,
+} from './components/MultiBoardCollection';
 import { BroadcastBar } from './components/BroadcastBar';
 import { BroadcastModal } from './components/BroadcastModal';
 
@@ -209,6 +213,10 @@ export function App() {
   const [broadcastPairings, setBroadcastPairings] = useState<BroadcastPairing[]>([]);
   const [broadcastBoard, setBroadcastBoard] = useState<number>(1);
   const [liveGame, setLiveGame] = useState<BroadcastGameSnapshot | null>(null);
+  const [broadcastPreviews, setBroadcastPreviews] = useState<
+    Record<number, BroadcastGameSnapshot>
+  >({});
+  const [wallFocused, setWallFocused] = useState(false);
   const [broadcastLoading, setBroadcastLoading] = useState(false);
   const [isFollowingLive, setIsFollowingLive] = useState(true);
   const [unseenLiveMoves, setUnseenLiveMoves] = useState(0);
@@ -220,6 +228,7 @@ export function App() {
   const settingsRef = useRef<ValkLensSettings>(settings);
   settingsRef.current = settings;
   const broadcastEtagRef = useRef<string | undefined>(undefined);
+  const previewInFlightRef = useRef<Set<string>>(new Set());
   const isFollowingLiveRef = useRef<boolean>(isFollowingLive);
   isFollowingLiveRef.current = isFollowingLive;
   const liveMoveCountRef = useRef<number>(0);
@@ -273,9 +282,12 @@ export function App() {
 
   const exitBroadcast = useCallback(() => {
     broadcastEtagRef.current = undefined;
+    previewInFlightRef.current.clear();
     setBroadcastTournament(null);
     setBroadcastPairings([]);
     setLiveGame(null);
+    setBroadcastPreviews({});
+    setWallFocused(false);
     setIsFollowingLive(true);
     setUnseenLiveMoves(0);
     setBroadcastModalError(null);
@@ -322,11 +334,14 @@ export function App() {
         }
 
         broadcastEtagRef.current = snapshot.etag;
+        previewInFlightRef.current.clear();
         setBroadcastTournament(tournament);
         setBroadcastRound(targetRound);
         setBroadcastPairings(pairings);
         setBroadcastBoard(targetBoard);
         setLiveGame(snapshot);
+        setBroadcastPreviews({ [targetBoard]: snapshot });
+        setWallFocused(false);
         setDetectedBoards([]);
         setSelectedBoardIndex(0);
         setLowConfidenceSquares([]);
@@ -369,10 +384,13 @@ export function App() {
         );
         if (pollRes.snapshot) {
           broadcastEtagRef.current = pollRes.snapshot.etag;
+          previewInFlightRef.current.clear();
           setBroadcastRound(nextRound);
           setBroadcastPairings(pairings);
           setBroadcastBoard(targetBoard);
           setLiveGame(pollRes.snapshot);
+          setBroadcastPreviews({ [targetBoard]: pollRes.snapshot });
+          setWallFocused(false);
           setTimeline(pollRes.snapshot.timeline);
           setScannedBaseFen(START_FEN);
           setEditMode(false);
@@ -405,6 +423,10 @@ export function App() {
           broadcastEtagRef.current = pollRes.snapshot.etag;
           setBroadcastBoard(nextBoard);
           setLiveGame(pollRes.snapshot);
+          setBroadcastPreviews((prev) => ({
+            ...prev,
+            [nextBoard]: pollRes.snapshot!,
+          }));
           setTimeline(pollRes.snapshot.timeline);
           setScannedBaseFen(START_FEN);
           setEditMode(false);
@@ -431,6 +453,30 @@ export function App() {
     setUnseenLiveMoves(0);
   }, [liveGame]);
 
+  const requestBroadcastPreview = useCallback(
+    (targetBoardNum: number) => {
+      if (!broadcastTournament) return;
+      const cacheKey = `${broadcastTournament.id}:${broadcastRound}:${targetBoardNum}`;
+      if (previewInFlightRef.current.has(cacheKey)) return;
+      previewInFlightRef.current.add(cacheKey);
+      const tournamentId = broadcastTournament.id;
+      const roundNum = broadcastRound;
+
+      void pollLiveChessCloudGame(tournamentId, roundNum, targetBoardNum)
+        .then((res) => {
+          if (!res.snapshot) return;
+          setBroadcastPreviews((prev) => ({
+            ...prev,
+            [targetBoardNum]: res.snapshot!,
+          }));
+        })
+        .catch(() => {
+          previewInFlightRef.current.delete(cacheKey);
+        });
+    },
+    [broadcastTournament, broadcastRound]
+  );
+
   // Poll LiveChessCloud every 3.5s using ETag while the selected game is live and visible
   useEffect(() => {
     if (!broadcastTournament || !liveGame?.live || !pageVisible) return;
@@ -451,6 +497,7 @@ export function App() {
         const prevCount = liveMoveCountRef.current;
         broadcastEtagRef.current = snap.etag;
         setLiveGame(snap);
+        setBroadcastPreviews((prev) => ({ ...prev, [broadcastBoard]: snap }));
 
         if (isFollowingLiveRef.current) {
           setTimeline(snap.timeline);
@@ -748,6 +795,7 @@ export function App() {
 
         setDetectedBoards(results);
         setSelectedBoardIndex(0);
+        setWallFocused(false);
         applyScanResult(results[0], previewUrl);
       } catch (err) {
         setBanner({
@@ -953,6 +1001,9 @@ export function App() {
   ]);
 
   const handleUpdateSettings = (patch: Partial<ValkLensSettings>) => {
+    if (patch.multiBoardView === 'wall') {
+      setWallFocused(false);
+    }
     setSettings((prev) => {
       const next = { ...prev, ...patch };
       void saveSettings(next);
@@ -1326,6 +1377,10 @@ export function App() {
                 isGameLive={Boolean(liveGame?.live)}
                 gameResult={liveGame?.result ?? activePairing?.result}
                 loading={broadcastLoading}
+                viewMode={settings.multiBoardView}
+                previewSnapshots={broadcastPreviews}
+                wallFocused={wallFocused}
+                onShowWall={() => setWallFocused(false)}
                 onSelectRound={(r) => void handleSelectBroadcastRound(r)}
                 onSelectBoard={(b) => void handleSelectBroadcastBoard(b)}
                 onChangeBroadcast={() => {
@@ -1336,234 +1391,324 @@ export function App() {
               />
             )}
 
-            {!broadcastTournament && detectedBoards.length > 1 && (
-              <BoardPicker
-                boards={detectedBoards}
-                selectedIndex={selectedBoardIndex}
-                onSelect={handleSelectDetectedBoard}
-              />
-            )}
-
-            <div className="vl-card">
-              {activePairing && (
-                <PlayerStrip
-                  side={topPlayerSide}
-                  player={
-                    topPlayerSide === 'w' ? activePairing.white : activePairing.black
-                  }
-                  clockSec={
-                    topPlayerSide === 'w'
-                      ? liveGame?.whiteClockSec
-                      : liveGame?.blackClockSec
-                  }
-                  clockRunning={liveGame?.clockRunning === topPlayerSide}
-                  result={liveGame?.result ?? activePairing.result}
+            {!broadcastTournament &&
+              detectedBoards.length > 1 &&
+              (settings.multiBoardView === 'stepper' ||
+                settings.multiBoardView === 'dropdown' ||
+                settings.multiBoardView === 'strip' ||
+                (settings.multiBoardView === 'wall' && wallFocused)) && (
+                <BoardPicker
+                  boards={detectedBoards}
+                  selectedIndex={selectedBoardIndex}
+                  viewMode={settings.multiBoardView}
+                  wallFocused={wallFocused}
+                  onShowWall={() => setWallFocused(false)}
+                  onSelect={handleSelectDetectedBoard}
                 />
               )}
 
-              <div className="vl-board-row">
-                <EvalBar
-                  topLine={displayEngineStatus.lines[0]}
-                  orientation={orientation}
-                  active={engineEnabled && !editMode}
-                />
-                <ChessboardView
-                  fen={currentFen}
-                  orientation={orientation}
-                  lastMove={lastMove}
-                  lowConfidenceSquares={lowConfidenceSquares}
-                  editMode={editMode}
-                  editorTool={editorTool}
-                  showArrows={
-                    settings.showBestMoveArrow &&
-                    engineEnabled &&
-                    (!threatMode || threatAvailable)
-                  }
-                  threatMode={activeThreat}
-                  engineLines={displayEngineStatus.lines}
-                  onPlayMove={handlePlayMove}
-                  onEditFen={handleEditFen}
-                />
-              </div>
+            {(() => {
+              const hasMultiBroadcast = Boolean(
+                broadcastTournament && broadcastPairings.length > 1
+              );
+              const hasMultiScan = !broadcastTournament && detectedBoards.length > 1;
+              const viewMode = settings.multiBoardView;
 
-              {activePairing && (
-                <PlayerStrip
-                  side={bottomPlayerSide}
-                  player={
-                    bottomPlayerSide === 'w'
-                      ? activePairing.white
-                      : activePairing.black
-                  }
-                  clockSec={
-                    bottomPlayerSide === 'w'
-                      ? liveGame?.whiteClockSec
-                      : liveGame?.blackClockSec
-                  }
-                  clockRunning={liveGame?.clockRunning === bottomPlayerSide}
-                  result={liveGame?.result ?? activePairing.result}
-                />
-              )}
+              const renderFocusedWorkspace = () => (
+                <>
+                  <div className="vl-card">
+                    {activePairing && (
+                      <PlayerStrip
+                        side={topPlayerSide}
+                        player={
+                          topPlayerSide === 'w' ? activePairing.white : activePairing.black
+                        }
+                        clockSec={
+                          topPlayerSide === 'w'
+                            ? liveGame?.whiteClockSec
+                            : liveGame?.blackClockSec
+                        }
+                        clockRunning={liveGame?.clockRunning === topPlayerSide}
+                        result={liveGame?.result ?? activePairing.result}
+                      />
+                    )}
 
-              {editMode ? (
-                <div className="vl-nav-bar vl-editor-hint-bar">
-                  <span className="vl-editor-hint-text">
-                    {describeEditorTool(editorTool)}
-                  </span>
-                </div>
-              ) : (
-                <div className="vl-nav-bar">
-                <div className="vl-nav-group">
-                  <button
-                    type="button"
-                    className="vl-icon-btn"
-                    disabled={timeline.currentIndex === 0}
-                    onClick={() => {
-                      if (broadcastTournament) setIsFollowingLive(false);
-                      setTimeline({ ...timeline, currentIndex: 0 });
-                    }}
-                    title="First position"
-                  >
-                    <ChevronFirst size={16} />
-                  </button>
-                  <button
-                    type="button"
-                    className="vl-icon-btn"
-                    disabled={timeline.currentIndex === 0}
-                    onClick={() => {
-                      if (broadcastTournament) setIsFollowingLive(false);
-                      if (settingsRef.current.moveSounds) playMoveSound('move');
-                      setTimeline({
-                        ...timeline,
-                        currentIndex: Math.max(0, timeline.currentIndex - 1),
-                      });
-                    }}
-                    title="Previous move"
-                  >
-                    <ChevronLeft size={16} />
-                  </button>
-                  <button
-                    type="button"
-                    className="vl-icon-btn"
-                    disabled={timeline.currentIndex >= timeline.moves.length}
-                    onClick={() => {
-                      const nextIdx = Math.min(timeline.moves.length, timeline.currentIndex + 1);
-                      if (settingsRef.current.moveSounds) {
-                        playMoveSound(classifySanMoveSound(timeline.moves[nextIdx - 1]?.san));
-                      }
-                      setTimeline({
-                        ...timeline,
-                        currentIndex: nextIdx,
-                      });
-                    }}
-                    title="Next move"
-                  >
-                    <ChevronRight size={16} />
-                  </button>
-                  <button
-                    type="button"
-                    className="vl-icon-btn"
-                    disabled={timeline.currentIndex >= timeline.moves.length}
-                    onClick={() =>
-                      setTimeline({ ...timeline, currentIndex: timeline.moves.length })
-                    }
-                    title="Latest move"
-                  >
-                    <ChevronLast size={16} />
-                  </button>
-                  <span className="vl-ply-badge">
-                    {timeline.moves.length > 0
-                      ? `${timeline.currentIndex}/${timeline.moves.length}`
-                      : editMode
-                        ? 'Editor'
-                        : 'Analysis'}
-                  </span>
-                  {broadcastTournament && liveGame && !isFollowingLive ? (
-                    <button
-                      type="button"
-                      className="vl-jump-live-btn"
-                      onClick={handleJumpToLive}
-                      title="Return to latest broadcast move"
-                    >
-                      {liveGame.live && <span className="vl-live-dot" />}
-                      <span>
-                        {liveGame.live
-                          ? unseenLiveMoves > 0
-                            ? `Live (+${unseenLiveMoves})`
-                            : 'Jump to live'
-                          : 'Back to game'}
-                      </span>
-                    </button>
+                    <div className="vl-board-row">
+                      <EvalBar
+                        topLine={displayEngineStatus.lines[0]}
+                        orientation={orientation}
+                        active={engineEnabled && !editMode}
+                      />
+                      <ChessboardView
+                        fen={currentFen}
+                        orientation={orientation}
+                        lastMove={lastMove}
+                        lowConfidenceSquares={lowConfidenceSquares}
+                        editMode={editMode}
+                        editorTool={editorTool}
+                        showArrows={
+                          settings.showBestMoveArrow &&
+                          engineEnabled &&
+                          (!threatMode || threatAvailable)
+                        }
+                        threatMode={activeThreat}
+                        engineLines={displayEngineStatus.lines}
+                        onPlayMove={handlePlayMove}
+                        onEditFen={handleEditFen}
+                      />
+                    </div>
+
+                    {activePairing && (
+                      <PlayerStrip
+                        side={bottomPlayerSide}
+                        player={
+                          bottomPlayerSide === 'w'
+                            ? activePairing.white
+                            : activePairing.black
+                        }
+                        clockSec={
+                          bottomPlayerSide === 'w'
+                            ? liveGame?.whiteClockSec
+                            : liveGame?.blackClockSec
+                        }
+                        clockRunning={liveGame?.clockRunning === bottomPlayerSide}
+                        result={liveGame?.result ?? activePairing.result}
+                      />
+                    )}
+
+                    {editMode ? (
+                      <div className="vl-nav-bar vl-editor-hint-bar">
+                        <span className="vl-editor-hint-text">
+                          {describeEditorTool(editorTool)}
+                        </span>
+                      </div>
+                    ) : (
+                      <div className="vl-nav-bar">
+                        <div className="vl-nav-group">
+                          <button
+                            type="button"
+                            className="vl-icon-btn"
+                            disabled={timeline.currentIndex === 0}
+                            onClick={() => {
+                              if (broadcastTournament) setIsFollowingLive(false);
+                              setTimeline({ ...timeline, currentIndex: 0 });
+                            }}
+                            title="First position"
+                          >
+                            <ChevronFirst size={16} />
+                          </button>
+                          <button
+                            type="button"
+                            className="vl-icon-btn"
+                            disabled={timeline.currentIndex === 0}
+                            onClick={() => {
+                              if (broadcastTournament) setIsFollowingLive(false);
+                              if (settingsRef.current.moveSounds) playMoveSound('move');
+                              setTimeline({
+                                ...timeline,
+                                currentIndex: Math.max(0, timeline.currentIndex - 1),
+                              });
+                            }}
+                            title="Previous move"
+                          >
+                            <ChevronLeft size={16} />
+                          </button>
+                          <button
+                            type="button"
+                            className="vl-icon-btn"
+                            disabled={timeline.currentIndex >= timeline.moves.length}
+                            onClick={() => {
+                              const nextIdx = Math.min(
+                                timeline.moves.length,
+                                timeline.currentIndex + 1
+                              );
+                              if (settingsRef.current.moveSounds) {
+                                playMoveSound(
+                                  classifySanMoveSound(timeline.moves[nextIdx - 1]?.san)
+                                );
+                              }
+                              setTimeline({
+                                ...timeline,
+                                currentIndex: nextIdx,
+                              });
+                            }}
+                            title="Next move"
+                          >
+                            <ChevronRight size={16} />
+                          </button>
+                          <button
+                            type="button"
+                            className="vl-icon-btn"
+                            disabled={timeline.currentIndex >= timeline.moves.length}
+                            onClick={() =>
+                              setTimeline({ ...timeline, currentIndex: timeline.moves.length })
+                            }
+                            title="Latest move"
+                          >
+                            <ChevronLast size={16} />
+                          </button>
+                          <span className="vl-ply-badge">
+                            {timeline.moves.length > 0
+                              ? `${timeline.currentIndex}/${timeline.moves.length}`
+                              : editMode
+                                ? 'Editor'
+                                : 'Analysis'}
+                          </span>
+                          {broadcastTournament && liveGame && !isFollowingLive ? (
+                            <button
+                              type="button"
+                              className="vl-jump-live-btn"
+                              onClick={handleJumpToLive}
+                              title="Return to latest broadcast move"
+                            >
+                              {liveGame.live && <span className="vl-live-dot" />}
+                              <span>
+                                {liveGame.live
+                                  ? unseenLiveMoves > 0
+                                    ? `Live (+${unseenLiveMoves})`
+                                    : 'Jump to live'
+                                  : 'Back to game'}
+                              </span>
+                            </button>
+                          ) : (
+                            opening && (
+                              <span
+                                className="vl-opening-badge"
+                                title={`${opening.eco} · ${opening.name}`}
+                              >
+                                <span className="vl-opening-eco">{opening.eco}</span>
+                                <span className="vl-opening-name">{opening.name}</span>
+                              </span>
+                            )
+                          )}
+                        </div>
+
+                        <button
+                          type="button"
+                          className="vl-icon-btn"
+                          onClick={handleResetMoves}
+                          title="Reset to start (keep moves)"
+                        >
+                          <RotateCcw size={14} />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {editMode ? (
+                    <BoardEditorPanel
+                      fen={currentFen}
+                      editorTool={editorTool}
+                      onSelectTool={setEditorTool}
+                      onEditFen={handleEditFen}
+                      onSetTurn={setPreferredTurn}
+                      onDone={() => {
+                        setEditMode(false);
+                        setEditorTool({ kind: 'move' });
+                      }}
+                    />
                   ) : (
-                    opening && (
-                      <span
-                        className="vl-opening-badge"
-                        title={`${opening.eco} · ${opening.name}`}
-                      >
-                        <span className="vl-opening-eco">{opening.eco}</span>
-                        <span className="vl-opening-name">{opening.name}</span>
-                      </span>
-                    )
+                    <EnginePanel
+                      fen={engineTargetFen ?? currentFen}
+                      enabled={engineEnabled}
+                      threatMode={threatMode}
+                      threatAvailable={threatAvailable}
+                      status={displayEngineStatus}
+                      settings={settings}
+                      onToggle={(next) => {
+                        if (next && editMode) setEditMode(false);
+                        if (!next) setThreatMode(false);
+                        setEngineEnabled(next);
+                      }}
+                      onToggleThreat={() => {
+                        setThreatMode((prev) => {
+                          const next = !prev;
+                          if (next) {
+                            if (editMode) setEditMode(false);
+                            if (!engineEnabled) setEngineEnabled(true);
+                          }
+                          return next;
+                        });
+                      }}
+                      onUpdateSettings={handleUpdateSettings}
+                      onPlayUciLine={handlePlayUciLine}
+                    />
                   )}
-                </div>
+                </>
+              );
 
-                <button
-                  type="button"
-                  className="vl-icon-btn"
-                  onClick={handleResetMoves}
-                  title="Reset to start (keep moves)"
-                >
-                  <RotateCcw size={14} />
-                </button>
-              </div>
-              )}
-            </div>
+              if (hasMultiBroadcast && viewMode === 'wall' && !wallFocused) {
+                return (
+                  <BroadcastCollectionView
+                    mode="wall"
+                    pairings={broadcastPairings}
+                    activeBoardNumber={broadcastBoard}
+                    previewSnapshots={broadcastPreviews}
+                    onRequestPreview={requestBroadcastPreview}
+                    onSelectBoard={(b) => {
+                      setWallFocused(true);
+                      void handleSelectBroadcastBoard(b);
+                    }}
+                  />
+                );
+              }
 
-            {editMode ? (
-              <BoardEditorPanel
+              if (hasMultiBroadcast && viewMode === 'feed') {
+                return (
+                  <BroadcastCollectionView
+                    mode="feed"
+                    pairings={broadcastPairings}
+                    activeBoardNumber={broadcastBoard}
+                    previewSnapshots={broadcastPreviews}
+                    onRequestPreview={requestBroadcastPreview}
+                    onSelectBoard={(b) => void handleSelectBroadcastBoard(b)}
+                    renderFocusedBoard={renderFocusedWorkspace}
+                  />
+                );
+              }
+
+              if (hasMultiScan && viewMode === 'wall' && !wallFocused) {
+                return (
+                  <ScannedCollectionView
+                    mode="wall"
+                    boards={detectedBoards}
+                    selectedIndex={selectedBoardIndex}
+                    onSelectBoard={(idx) => {
+                      setWallFocused(true);
+                      handleSelectDetectedBoard(idx);
+                    }}
+                  />
+                );
+              }
+
+              if (hasMultiScan && viewMode === 'feed') {
+                return (
+                  <ScannedCollectionView
+                    mode="feed"
+                    boards={detectedBoards}
+                    selectedIndex={selectedBoardIndex}
+                    onSelectBoard={handleSelectDetectedBoard}
+                    renderFocusedBoard={renderFocusedWorkspace}
+                  />
+                );
+              }
+
+              return renderFocusedWorkspace();
+            })()}
+
+            {!(
+              settings.multiBoardView === 'wall' &&
+              !wallFocused &&
+              ((broadcastTournament && broadcastPairings.length > 1) ||
+                (!broadcastTournament && detectedBoards.length > 1))
+            ) && (
+              <FenPgnPanel
                 fen={currentFen}
-                editorTool={editorTool}
-                onSelectTool={setEditorTool}
-                onEditFen={handleEditFen}
-                onSetTurn={setPreferredTurn}
-                onDone={() => {
-                  setEditMode(false);
-                  setEditorTool({ kind: 'move' });
-                }}
-              />
-            ) : (
-              <EnginePanel
-                fen={engineTargetFen ?? currentFen}
-                enabled={engineEnabled}
-                threatMode={threatMode}
-                threatAvailable={threatAvailable}
-                status={displayEngineStatus}
-                settings={settings}
-                onToggle={(next) => {
-                  if (next && editMode) setEditMode(false);
-                  if (!next) setThreatMode(false);
-                  setEngineEnabled(next);
-                }}
-                onToggleThreat={() => {
-                  setThreatMode((prev) => {
-                    const next = !prev;
-                    if (next) {
-                      if (editMode) setEditMode(false);
-                      if (!engineEnabled) setEngineEnabled(true);
-                    }
-                    return next;
-                  });
-                }}
-                onUpdateSettings={handleUpdateSettings}
-                onPlayUciLine={handlePlayUciLine}
+                pgn={pgnText}
+                onSetFen={handleSetFen}
+                onSetPgn={handleSetPgn}
               />
             )}
-
-            <FenPgnPanel
-              fen={currentFen}
-              pgn={pgnText}
-              onSetFen={handleSetFen}
-              onSetPgn={handleSetPgn}
-            />
           </>
         )}
       </div>
