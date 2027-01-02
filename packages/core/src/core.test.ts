@@ -30,6 +30,7 @@ import {
   parseLiveChessCloudId,
   parseLiveChessCloudMoveToken,
   parseLiveChessCloudTarget,
+  parseUscfEventId,
   parseUscfPlayerId,
   parseUscfPlayerProfile,
   pickDefaultBroadcastRound,
@@ -417,5 +418,10 @@ describe('@valklens/core USCF player utilities', () => {
     expect(onlineOnly[0].ratingSystem).toBe('OR');
     expect(onlineOnly[0].delta).toBe(16);
     expect(onlineOnly[0].eventUrl).toBe('https://ratings.uschess.org/event/202612201482');
+    expect(parseUscfEventId(onlineOnly[0].eventUrl)).toBe('202612201482');
+    expect(
+      parseUscfEventId('https://www.uschess.org/msa/XtblMain.php?202612201482.1-12847250')
+    ).toBe('202612201482');
+    expect(parseUscfEventId('https://ratings.uschess.org/player/12847250')).toBeNull();
   });
 });

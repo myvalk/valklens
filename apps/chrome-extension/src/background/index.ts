@@ -201,7 +201,33 @@ chrome.runtime.onMessage.addListener(
     }
 
     if (message.type === 'VALKLENS_OPEN_TAB' && message.url) {
-      chrome.tabs.create({ url: message.url }).catch(() => undefined);
+      const target = message.target ?? 'new-active';
+      if (target === 'same') {
+        void resolveTargetTab(message.tabId)
+          .then((tab) => {
+            if (tab?.id !== undefined) {
+              return chrome.tabs.update(tab.id, { url: message.url });
+            }
+            return chrome.tabs.create({ url: message.url });
+          })
+          .catch(() => chrome.tabs.create({ url: message.url }).catch(() => undefined));
+      } else if (target === 'new-background') {
+        void resolveTargetTab(message.tabId)
+          .then((tab) =>
+            chrome.tabs.create({
+              url: message.url,
+              active: false,
+              ...(tab?.windowId !== undefined ? { windowId: tab.windowId } : {}),
+              ...(tab?.index !== undefined ? { index: tab.index + 1 } : {}),
+              ...(tab?.id !== undefined ? { openerTabId: tab.id } : {}),
+            })
+          )
+          .catch(() =>
+            chrome.tabs.create({ url: message.url, active: false }).catch(() => undefined)
+          );
+      } else {
+        chrome.tabs.create({ url: message.url }).catch(() => undefined);
+      }
       sendResponse({ ok: true } satisfies ActionResponse);
       return false;
     }

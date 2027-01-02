@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import {
   Check,
   Copy,
@@ -29,7 +29,8 @@ import {
 
 interface PlayersViewProps {
   detectedTabPlayer: DetectedPlayerTab | null;
-  onOpenExternal: (url: string) => void;
+  activeTabEventId: string | null;
+  onOpenUrl: (url: string, options?: { newTab?: boolean }) => void;
 }
 
 type OnlineFilter = 'all' | UscfOnlineRatingSystem;
@@ -125,7 +126,8 @@ function RatingsTable({
 
 export function PlayersView({
   detectedTabPlayer,
-  onOpenExternal,
+  activeTabEventId,
+  onOpenUrl,
 }: PlayersViewProps) {
   const [query, setQuery] = useState('');
   const [profile, setProfile] = useState<UscfPlayerProfile | null>(null);
@@ -238,6 +240,18 @@ export function PlayersView({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     void lookupPlayer(query);
+  };
+
+  const handleLinkClick = (e: MouseEvent, url: string) => {
+    const openInNewTab = e.metaKey || e.ctrlKey || e.shiftKey;
+    onOpenUrl(url, { newTab: openInNewTab });
+  };
+
+  const handleLinkAuxClick = (e: MouseEvent, url: string) => {
+    if (e.button === 1) {
+      e.preventDefault();
+      onOpenUrl(url, { newTab: true });
+    }
   };
 
   const handleCopyId = async (id: string) => {
@@ -438,7 +452,9 @@ export function PlayersView({
               <button
                 type="button"
                 className="vl-player-ext-link"
-                onClick={() => onOpenExternal(profile.profileUrl)}
+                onClick={(e) => handleLinkClick(e, profile.profileUrl)}
+                onAuxClick={(e) => handleLinkAuxClick(e, profile.profileUrl)}
+                title="Open USCF profile in this tab (⌘/Ctrl-click or middle-click for background tab)"
               >
                 <span>Open USCF</span>
                 <ExternalLink size={11} />
@@ -543,52 +559,74 @@ export function PlayersView({
                 </div>
               ) : (
                 <div className="vl-online-events-list">
-                  {filteredTournaments.map((ev) => (
-                    <button
-                      key={ev.id}
-                      type="button"
-                      className="vl-online-event-row"
-                      onClick={() => onOpenExternal(ev.eventUrl)}
-                      title="Open official US Chess event crosstable"
-                    >
-                      <div className="vl-online-event-top">
-                        <span className="vl-online-event-name">
-                          {ev.eventName}
-                          {ev.sectionName ? ` · ${ev.sectionName}` : ''}
-                        </span>
-                        <span className="vl-online-event-sys">
-                          {SYSTEM_BADGE[ev.ratingSystem]}
-                        </span>
-                      </div>
-                      <div className="vl-online-event-bottom">
-                        <span>{ev.endDate || ev.startDate}</span>
-                        <span className="vl-online-event-rating">
-                          {ev.preRating !== undefined && ev.postRating !== undefined ? (
-                            <>
-                              <span>{ev.preRating} → </span>
-                              <strong>{ev.postRating}</strong>
-                              {ev.delta !== undefined && ev.delta !== 0 && (
-                                <strong
-                                  className={`vl-pt-delta ${ev.delta > 0 ? 'vl-pos' : 'vl-neg'}`}
-                                >
-                                  {ev.delta > 0 ? `+${ev.delta}` : String(ev.delta)}
-                                </strong>
+                  {filteredTournaments.map((ev) => {
+                    const isViewing = activeTabEventId === ev.eventId;
+                    return (
+                      <div
+                        key={ev.id}
+                        className={`vl-online-event-row ${isViewing ? 'vl-viewing' : ''}`}
+                      >
+                        <button
+                          type="button"
+                          className="vl-online-event-main"
+                          onClick={(e) => handleLinkClick(e, ev.eventUrl)}
+                          onAuxClick={(e) => handleLinkAuxClick(e, ev.eventUrl)}
+                          title="Open crosstable in this tab (⌘/Ctrl-click or middle-click for background tab)"
+                        >
+                          <div className="vl-online-event-top">
+                            <span className="vl-online-event-name">
+                              {ev.eventName}
+                              {ev.sectionName ? ` · ${ev.sectionName}` : ''}
+                            </span>
+                            <span className="vl-online-event-badges">
+                              {isViewing && (
+                                <span className="vl-online-event-viewing">Viewing</span>
                               )}
-                            </>
-                          ) : ev.postRating !== undefined ? (
-                            <strong>
-                              {ev.postRating}
-                              {ev.postProvisionalGames !== undefined
-                                ? `/P${ev.postProvisionalGames}`
-                                : ''}
-                            </strong>
-                          ) : (
-                            <span>Crosstable ↗</span>
-                          )}
-                        </span>
+                              <span className="vl-online-event-sys">
+                                {SYSTEM_BADGE[ev.ratingSystem]}
+                              </span>
+                            </span>
+                          </div>
+                          <div className="vl-online-event-bottom">
+                            <span>{ev.endDate || ev.startDate}</span>
+                            <span className="vl-online-event-rating">
+                              {ev.preRating !== undefined && ev.postRating !== undefined ? (
+                                <>
+                                  <span>{ev.preRating} → </span>
+                                  <strong>{ev.postRating}</strong>
+                                  {ev.delta !== undefined && ev.delta !== 0 && (
+                                    <strong
+                                      className={`vl-pt-delta ${ev.delta > 0 ? 'vl-pos' : 'vl-neg'}`}
+                                    >
+                                      {ev.delta > 0 ? `+${ev.delta}` : String(ev.delta)}
+                                    </strong>
+                                  )}
+                                </>
+                              ) : ev.postRating !== undefined ? (
+                                <strong>
+                                  {ev.postRating}
+                                  {ev.postProvisionalGames !== undefined
+                                    ? `/P${ev.postProvisionalGames}`
+                                    : ''}
+                                </strong>
+                              ) : (
+                                <span>Crosstable</span>
+                              )}
+                            </span>
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          className="vl-online-event-newtab"
+                          onClick={() => onOpenUrl(ev.eventUrl, { newTab: true })}
+                          title="Open in new background tab"
+                          aria-label={`Open ${ev.eventName} in new background tab`}
+                        >
+                          <ExternalLink size={12} />
+                        </button>
                       </div>
-                    </button>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>

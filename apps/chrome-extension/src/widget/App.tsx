@@ -24,6 +24,7 @@ import {
   lookupOpeningForTimeline,
   parseLiveChessCloudId,
   parseLiveChessCloudTarget,
+  parseUscfEventId,
   pickDefaultBroadcastRound,
   playMoveOnTimeline,
   playUciSequenceOnTimeline,
@@ -171,6 +172,7 @@ export function App() {
   const [tabHydrated, setTabHydrated] = useState<boolean>(() => panelTabId === null);
   const [activeSection, setActiveSection] = useState<AppSection>('boards');
   const [detectedTabPlayer, setDetectedTabPlayer] = useState<DetectedPlayerTab | null>(null);
+  const [activeTabEventId, setActiveTabEventId] = useState<string | null>(null);
   const [scanMode, setScanMode] = useState<ScanMode>(hasExtensionApi ? 'auto' : 'screen');
   const [preferredTurn, setPreferredTurn] = useState<SideColor>('w');
   const [timeline, setTimeline] = useState<GameTimeline | null>(null);
@@ -272,6 +274,7 @@ export function App() {
       setDetectedTabBroadcastId(null);
     }
     setDetectedTabPlayer(detectPlayerFromUrl(url));
+    setActiveTabEventId(parseUscfEventId(url));
   }, []);
 
   const refreshDetectedTabUrl = useCallback(async () => {
@@ -845,6 +848,9 @@ export function App() {
       }
 
       if (message.type === 'VALKLENS_TAB_URL_CHANGED') {
+        if (panelTabId !== null && message.tabId !== panelTabId) {
+          return;
+        }
         applyDetectedTabUrl(message.url);
         return;
       }
@@ -1242,7 +1248,23 @@ export function App() {
   const handleOpenExternal = (url: string) => {
     if (hasExtensionApi) {
       chrome.runtime
-        .sendMessage({ type: 'VALKLENS_OPEN_TAB', url } satisfies RuntimeMessage)
+        .sendMessage({ type: 'VALKLENS_OPEN_TAB', url, target: 'new-active' } satisfies RuntimeMessage)
+        .catch(() => window.open(url, '_blank', 'noopener,noreferrer'));
+    } else {
+      window.open(url, '_blank', 'noopener,noreferrer');
+    }
+  };
+
+  const handleOpenPlayerUrl = (url: string, options?: { newTab?: boolean }) => {
+    if (hasExtensionApi) {
+      const target = options?.newTab ? 'new-background' : 'same';
+      chrome.runtime
+        .sendMessage({
+          type: 'VALKLENS_OPEN_TAB',
+          url,
+          target,
+          tabId: panelTabId ?? undefined,
+        } satisfies RuntimeMessage)
         .catch(() => window.open(url, '_blank', 'noopener,noreferrer'));
     } else {
       window.open(url, '_blank', 'noopener,noreferrer');
@@ -1313,7 +1335,8 @@ export function App() {
         <div className="vl-body">
           <PlayersView
             detectedTabPlayer={detectedTabPlayer}
-            onOpenExternal={handleOpenExternal}
+            activeTabEventId={activeTabEventId}
+            onOpenUrl={handleOpenPlayerUrl}
           />
         </div>
       ) : (

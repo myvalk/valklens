@@ -101,6 +101,22 @@ export function parseFidePlayerId(input: string): string | null {
   return fideMatch ? fideMatch[1] : null;
 }
 
+export function parseUscfEventId(input?: string | null): string | null {
+  if (!input) return null;
+  const trimmed = input.trim();
+  if (!trimmed) return null;
+
+  // Modern US Chess portal: https://ratings.uschess.org/event/202509218492
+  const modernMatch = /ratings\.uschess\.org\/event\/([A-Za-z0-9_-]+)/i.exec(trimmed);
+  if (modernMatch) return modernMatch[1];
+
+  // Legacy MSA crosstables: https://www.uschess.org/msa/XtblMain.php?202509218492.1
+  const msaMatch = /uschess\.org\/msa\/Xtbl[A-Za-z]*\.php\?(\d{8,14})/i.exec(trimmed);
+  if (msaMatch) return msaMatch[1];
+
+  return null;
+}
+
 export function detectPlayerFromUrl(url?: string | null): DetectedPlayerTab | null {
   if (!url) return null;
   const uscfId = parseUscfPlayerId(url);
