@@ -142,6 +142,8 @@ body,
 
 /* Command Header */
 .vl-header {
+  position: relative;
+  z-index: 60;
   height: 54px;
   padding: 0 12px;
   background: var(--vl-surface-lowest);
@@ -245,8 +247,17 @@ body,
   border-radius: var(--vl-radius-md);
   box-shadow: 0 12px 32px rgba(20, 19, 17, 0.24);
   padding: 4px;
-  z-index: 60;
-  animation: vl-fade-in var(--vl-ease-enter);
+  z-index: 70;
+  animation: vl-menu-in 120ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+@keyframes vl-menu-in {
+  from {
+    transform: translateY(-3px);
+  }
+  to {
+    transform: translateY(0);
+  }
 }
 
 .vl-dropdown-item {
@@ -655,7 +666,11 @@ body,
   color: var(--vl-on-primary);
 }
 
-.vl-btn-primary:hover:not(:disabled) {
+.vl-btn-primary:hover:not(:disabled),
+.vl-btn-primary:focus-visible:not(:disabled) {
+  background: var(--vl-primary);
+  border-color: var(--vl-primary);
+  color: var(--vl-on-primary);
   opacity: 0.9;
 }
 
@@ -2989,4 +3004,616 @@ body,
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+
+/* ==========================================================================
+   ValkLens Title Dropdown (Boards / Players) & Players USCF Lookup View
+   ========================================================================== */
+
+.vl-brand-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.vl-brand-trigger {
+  border: 0;
+  background: transparent;
+  padding: 3px 6px 3px 2px;
+  margin-left: -2px;
+  border-radius: var(--vl-radius-default);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  transition: background var(--vl-ease);
+}
+
+.vl-brand-trigger:hover,
+.vl-brand-trigger.vl-open {
+  background: var(--vl-surface-low);
+}
+
+.vl-section-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: var(--vl-radius-full);
+  background: var(--vl-surface-container);
+  border: 1px solid var(--vl-outline-variant);
+  color: var(--vl-on-surface-variant);
+  font-family: var(--vl-font-sans);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.vl-section-detect-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--vl-radius-full);
+  background: #2f9e5b;
+}
+
+.vl-brand-dropdown {
+  left: 0;
+  right: auto;
+  min-width: 232px;
+  padding: 5px;
+}
+
+.vl-section-menu-item {
+  width: 100%;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--vl-on-surface);
+  font-family: var(--vl-font-sans);
+  padding: 8px 9px;
+  border-radius: var(--vl-radius-default);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  text-align: left;
+  transition: background var(--vl-ease), border-color var(--vl-ease);
+}
+
+.vl-section-menu-item:hover {
+  background: var(--vl-surface-low);
+}
+
+.vl-section-menu-item.vl-active {
+  background: var(--vl-tertiary-container);
+  border-color: color-mix(in srgb, var(--vl-tertiary) 40%, transparent);
+}
+
+.vl-section-menu-icon {
+  color: var(--vl-tertiary);
+  flex-shrink: 0;
+}
+
+.vl-section-menu-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  flex: 1;
+  min-width: 0;
+}
+
+.vl-section-menu-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--vl-on-surface);
+}
+
+.vl-section-menu-sub {
+  font-size: 11px;
+  color: var(--vl-on-surface-variant);
+}
+
+/* Players Section */
+.vl-players-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.vl-players-top-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.vl-player-search-form {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.vl-player-search-box {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  background: var(--vl-surface-lowest);
+  border: 1px solid var(--vl-outline-variant);
+  border-radius: var(--vl-radius-default);
+  transition: border-color var(--vl-ease);
+}
+
+.vl-player-search-box:focus-within {
+  border-color: var(--vl-primary);
+}
+
+.vl-player-search-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--vl-on-surface);
+  font-family: var(--vl-font-mono);
+  font-size: 12px;
+  padding: 7px 0;
+  outline: none;
+}
+
+.vl-player-clear-btn {
+  border: 0;
+  background: transparent;
+  color: var(--vl-on-surface-variant);
+  cursor: pointer;
+  padding: 2px;
+  display: inline-flex;
+  align-items: center;
+}
+
+.vl-player-lookup-btn {
+  padding: 7px 12px;
+  font-size: 12px;
+}
+
+.vl-player-loading-card {
+  padding: 26px 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.vl-player-loading-text {
+  font-size: 12.5px;
+  color: var(--vl-on-surface-variant);
+}
+
+.vl-player-id-card {
+  padding: 11px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.vl-player-id-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.vl-player-id-main {
+  min-width: 0;
+  flex: 1;
+}
+
+.vl-player-fullname {
+  font-family: var(--vl-font-display);
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--vl-on-surface);
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  line-height: 1.2;
+}
+
+.vl-player-fide-title {
+  font-family: var(--vl-font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 5px;
+  border-radius: var(--vl-radius-sm);
+  background: var(--vl-tertiary-container);
+  color: var(--vl-on-tertiary-container);
+}
+
+.vl-player-subline {
+  margin-top: 3px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--vl-font-mono);
+  font-size: 11px;
+  color: var(--vl-on-surface-variant);
+}
+
+.vl-player-id-copy {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  color: var(--vl-on-surface-variant);
+  font-family: var(--vl-font-mono);
+  font-size: 11px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+
+.vl-player-id-copy:hover {
+  color: var(--vl-on-surface);
+}
+
+.vl-online-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: var(--vl-radius-full);
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--vl-surface-low);
+  color: var(--vl-on-surface-variant);
+  border: 1px solid var(--vl-outline-variant);
+  flex-shrink: 0;
+}
+
+.vl-online-badge.vl-has-online,
+.vl-online-status-chip.vl-has-online {
+  background: rgba(47, 158, 91, 0.14);
+  color: var(--vl-success);
+  border-color: rgba(47, 158, 91, 0.42);
+}
+
+.vl-player-id-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 7px;
+  border-top: 1px solid var(--vl-outline-variant);
+  font-size: 11.5px;
+}
+
+.vl-player-status-meta {
+  color: var(--vl-on-surface-variant);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vl-player-ext-link {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  color: var(--vl-tertiary);
+  font-family: var(--vl-font-sans);
+  font-size: 11.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.vl-player-ext-link:hover {
+  text-decoration: underline;
+}
+
+.vl-player-ratings-card,
+.vl-player-tournaments-card,
+.vl-recent-players-card,
+.vl-player-welcome-card {
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.vl-player-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.vl-player-card-title-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.vl-player-card-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--vl-on-surface);
+}
+
+.vl-player-sup-pill {
+  font-family: var(--vl-font-mono);
+  font-size: 10.5px;
+  color: var(--vl-on-surface-variant);
+}
+
+.vl-offline-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: var(--vl-radius-full);
+  background: var(--vl-outline);
+  opacity: 0.6;
+  flex-shrink: 0;
+}
+
+.vl-online-status-chip {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: var(--vl-radius-full);
+  background: var(--vl-surface-low);
+  color: var(--vl-on-surface-variant);
+  border: 1px solid var(--vl-outline-variant);
+}
+
+.vl-player-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.vl-player-table th {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--vl-on-surface-variant);
+  padding: 4px 2px 6px;
+  border-bottom: 1px solid var(--vl-outline-variant);
+}
+
+.vl-player-table td {
+  padding: 7px 2px;
+  border-bottom: 1px solid color-mix(in srgb, var(--vl-outline-variant) 55%, transparent);
+}
+
+.vl-player-table tbody tr:last-child td {
+  border-bottom: 0;
+  padding-bottom: 2px;
+}
+
+.vl-pt-left {
+  text-align: left;
+}
+
+.vl-pt-right {
+  text-align: right;
+}
+
+.vl-pt-format {
+  font-weight: 500;
+  color: var(--vl-on-surface);
+}
+
+.vl-pt-mono {
+  font-family: var(--vl-font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11.5px;
+}
+
+.vl-pt-muted {
+  color: var(--vl-on-surface-variant);
+}
+
+.vl-pt-strong {
+  font-weight: 600;
+  color: var(--vl-on-surface);
+}
+
+.vl-pt-next {
+  color: var(--vl-tertiary);
+  font-weight: 600;
+}
+
+.vl-pt-delta {
+  margin-left: 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.vl-pt-delta.vl-pos {
+  color: var(--vl-success);
+}
+
+.vl-pt-delta.vl-neg {
+  color: var(--vl-error);
+}
+
+.vl-player-empty-note {
+  font-size: 12px;
+  color: var(--vl-on-surface-variant);
+  padding: 2px 0;
+}
+
+.vl-online-filter-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.vl-online-filter-chip {
+  border: 1px solid var(--vl-outline-variant);
+  background: var(--vl-surface-low);
+  color: var(--vl-on-surface-variant);
+  font-family: var(--vl-font-sans);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 8px;
+  border-radius: var(--vl-radius-full);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  transition: background var(--vl-ease), color var(--vl-ease), border-color var(--vl-ease);
+}
+
+.vl-online-filter-chip.vl-active {
+  background: var(--vl-primary);
+  border-color: var(--vl-primary);
+  color: var(--vl-on-primary);
+}
+
+.vl-filter-count {
+  font-family: var(--vl-font-mono);
+  font-size: 10px;
+  opacity: 0.78;
+}
+
+.vl-online-events-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.vl-online-event-row {
+  width: 100%;
+  border: 1px solid var(--vl-outline-variant);
+  background: var(--vl-surface-low);
+  border-radius: var(--vl-radius-default);
+  padding: 7px 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  cursor: pointer;
+  text-align: left;
+  transition: border-color var(--vl-ease), background var(--vl-ease);
+}
+
+.vl-online-event-row:hover {
+  border-color: var(--vl-tertiary);
+  background: var(--vl-surface-container);
+}
+
+.vl-online-event-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.vl-online-event-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--vl-on-surface);
+  line-height: 1.3;
+}
+
+.vl-online-event-sys {
+  font-family: var(--vl-font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: var(--vl-radius-sm);
+  background: var(--vl-tertiary-container);
+  color: var(--vl-on-tertiary-container);
+  flex-shrink: 0;
+}
+
+.vl-online-event-bottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-family: var(--vl-font-mono);
+  font-size: 11px;
+  color: var(--vl-on-surface-variant);
+}
+
+.vl-online-event-rating strong {
+  color: var(--vl-on-surface);
+}
+
+.vl-player-welcome-title {
+  font-family: var(--vl-font-display);
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--vl-on-surface);
+}
+
+.vl-player-welcome-copy {
+  margin: 0;
+  font-size: 12px;
+  color: var(--vl-on-surface-variant);
+  line-height: 1.45;
+}
+
+.vl-recent-players-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.vl-recent-player-row {
+  width: 100%;
+  border: 1px solid var(--vl-outline-variant);
+  background: var(--vl-surface-low);
+  border-radius: var(--vl-radius-default);
+  padding: 7px 9px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  text-align: left;
+  transition: border-color var(--vl-ease), background var(--vl-ease);
+}
+
+.vl-recent-player-row:hover {
+  border-color: var(--vl-tertiary);
+  background: var(--vl-surface-container);
+}
+
+.vl-recent-player-info {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.vl-recent-player-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--vl-on-surface);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vl-recent-player-meta {
+  font-family: var(--vl-font-mono);
+  font-size: 10.5px;
+  color: var(--vl-on-surface-variant);
+}
+
+.vl-recent-player-rating {
+  font-family: var(--vl-font-mono);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--vl-tertiary);
+  flex-shrink: 0;
 }

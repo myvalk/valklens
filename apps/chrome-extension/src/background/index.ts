@@ -47,6 +47,20 @@ chrome.tabs.onRemoved.addListener((tabId) => {
     .catch(() => undefined);
 });
 
+// Notify this tab's side panel whenever the tab navigates to a new URL
+// (powers live USCF player & LiveChessCloud broadcast auto-detection)
+chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+  const nextUrl = changeInfo.url ?? (changeInfo.status === 'complete' ? tab.url : undefined);
+  if (!nextUrl) return;
+  chrome.runtime
+    .sendMessage({
+      type: 'VALKLENS_TAB_URL_CHANGED',
+      tabId,
+      url: nextUrl,
+    } satisfies RuntimeMessage)
+    .catch(() => undefined);
+});
+
 function isInjectableUrl(url?: string): boolean {
   if (!url) return false;
   return (

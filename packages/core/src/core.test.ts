@@ -2,8 +2,12 @@ import { describe, expect, it } from 'vitest';
 import {
   START_FEN,
   createTimelineFromFen,
+  detectPlayerFromUrl,
+  extractUscfOnlineTournaments,
   fenToPieceMap,
   formatClockSeconds,
+  formatSupplementMonth,
+  formatUscfRatingValue,
   getAvailableCastlingRights,
   getChessComAnalysisUrl,
   getCurrentFen,
@@ -26,6 +30,8 @@ import {
   parseLiveChessCloudId,
   parseLiveChessCloudMoveToken,
   parseLiveChessCloudTarget,
+  parseUscfPlayerId,
+  parseUscfPlayerProfile,
   pickDefaultBroadcastRound,
   pieceMapToFen,
   playMoveOnTimeline,
@@ -309,5 +315,107 @@ describe('@valklens/core last-move turn inference', () => {
       'white'
     );
     expect(turn).toBeNull();
+  });
+});
+
+describe('@valklens/core USCF player utilities', () => {
+  it('parses USCF & FIDE player URLs and raw IDs', () => {
+    expect(parseUscfPlayerId('12847250')).toBe('12847250');
+    expect(parseUscfPlayerId('https://ratings.uschess.org/player/12847250')).toBe('12847250');
+    expect(
+      parseUscfPlayerId('https://www.uschess.org/msa/MbrDtlMain.php?12847250')
+    ).toBe('12847250');
+    expect(parseUscfPlayerId('not-an-id')).toBeNull();
+
+    expect(detectPlayerFromUrl('https://ratings.uschess.org/player/12847250')).toEqual({
+      federation: 'uscf',
+      id: '12847250',
+      url: 'https://ratings.uschess.org/player/12847250',
+    });
+    expect(detectPlayerFromUrl('https://ratings.fide.com/profile/2023970')).toEqual({
+      federation: 'fide',
+      id: '2023970',
+      url: 'https://ratings.fide.com/profile/2023970',
+    });
+    expect(detectPlayerFromUrl('https://lichess.org/')).toBeNull();
+  });
+
+  it('parses published, current, to-be-published, and online ratings + online tournaments', () => {
+    const member = {
+      id: '12847250',
+      firstName: 'Ray',
+      lastName: 'Robson',
+      stateRep: 'MO',
+      status: 'Active',
+      expirationDate: '2030-12-31',
+      fideId: '2023970',
+      fideTitle: 'G',
+      ratings: [
+        { rating: 2712, ratingSystem: 'R', isProvisional: false },
+        { rating: 2569, ratingSystem: 'Q', isProvisional: false },
+        { rating: 2735, ratingSystem: 'B', isProvisional: false },
+        { rating: 2806, ratingSystem: 'OR', isProvisional: true, gamesPlayed: 21 },
+      ],
+    };
+    const supplements = {
+      items: [
+        {
+          ratingSupplementDate: '2027-02-01',
+          ratings: [
+            { source: 'R', rating: 2715 },
+            { source: 'OR', rating: 2810, provisionalGameCount: 22 },
+          ],
+        },
+        {
+          ratingSupplementDate: '2027-01-01',
+          ratings: [
+            { source: 'R', rating: 2708 },
+            { source: 'Q', rating: 2569 },
+            { source: 'OR', rating: 2806, provisionalGameCount: 21 },
+          ],
+        },
+      ],
+    };
+
+    const profile = parseUscfPlayerProfile(member, supplements, new Date('2027-01-15T12:00:00Z'));
+    expect(profile.fullName).toBe('Ray Robson');
+    expect(profile.publishedSupplementDate).toBe('2027-01-01');
+    expect(profile.nextSupplementDate).toBe('2027-02-01');
+    expect(formatSupplementMonth(profile.publishedSupplementDate)).toBe('Jan 2027');
+    expect(profile.otb.regular.published?.rating).toBe(2708);
+    expect(profile.otb.regular.current?.rating).toBe(2712);
+    expect(profile.otb.regular.toBePublished?.rating).toBe(2715);
+    expect(profile.hasOnlineRatings).toBe(true);
+    expect(formatUscfRatingValue(profile.online.regular.current)).toBe('2806/P21');
+
+    const sections = {
+      items: [
+        {
+          id: 'otb-1',
+          sectionNumber: 1,
+          ratingSystem: 'R',
+          ratingRecords: [{ ratingSource: 'R', preRating: 2700, postRating: 2708 }],
+          event: { id: '202611150633', name: 'Thanksgiving Open', startDate: '2026-11-15' },
+        },
+        {
+          id: 'onl-1',
+          sectionNumber: 1,
+          sectionName: 'Open',
+          startDate: '2026-12-20',
+          endDate: '2026-12-20',
+          ratingSystem: 'OR',
+          ratingRecords: [
+            { ratingSource: 'OR', preRating: 2790, postRating: 2806, postProvisionalGameCount: 21 },
+          ],
+          event: { id: '202612201482', name: 'Winter Online Swiss', stateCode: 'MO' },
+        },
+      ],
+    };
+    const onlineOnly = extractUscfOnlineTournaments(sections);
+    expect(onlineOnly).toHaveLength(1);
+    expect(onlineOnly[0].eventName).toBe('Winter Online Swiss');
+    expect(onlineOnly[0].ratingSystem).toBe('OR');
+    expect(onlineOnly[0].delta).toBe(16);
+    expect(onlineOnly[0].eventUrl).toBe('https://ratings.uschess.org/event/202612201482');
   });
 });

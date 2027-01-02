@@ -4,6 +4,16 @@ import type { ValkLensScanResult } from './vision/recognizer';
 export type ScanMode = 'auto' | 'select' | 'screen' | 'upload';
 export type ThemePreference = 'system' | 'light' | 'dark';
 export type MultiBoardViewMode = 'stepper' | 'dropdown' | 'strip' | 'feed' | 'wall';
+export type AppSection = 'boards' | 'players';
+
+export interface RecentPlayerEntry {
+  id: string;
+  federation: 'uscf' | 'fide';
+  fullName: string;
+  state?: string;
+  regularRating?: number;
+  hasOnlineRatings: boolean;
+}
 
 export interface ValkLensSettings {
   defaultScanMode: ScanMode;
@@ -53,6 +63,40 @@ export const DEFAULT_SETTINGS: ValkLensSettings = {
 
 const STORAGE_KEY = 'valklens_settings_v2';
 const TAB_STORAGE_PREFIX = 'valklens_tab_v1_';
+const RECENT_PLAYERS_KEY = 'valklens_recent_players_v1';
+
+export async function loadRecentPlayers(): Promise<RecentPlayerEntry[]> {
+  try {
+    if (typeof chrome !== 'undefined' && chrome.storage?.local) {
+      const result = await chrome.storage.local.get(RECENT_PLAYERS_KEY);
+      if (Array.isArray(result?.[RECENT_PLAYERS_KEY])) {
+        return result[RECENT_PLAYERS_KEY] as RecentPlayerEntry[];
+      }
+    } else if (typeof localStorage !== 'undefined') {
+      const raw = localStorage.getItem(RECENT_PLAYERS_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed as RecentPlayerEntry[];
+      }
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return [];
+}
+
+export async function saveRecentPlayers(entries: RecentPlayerEntry[]): Promise<void> {
+  const trimmed = entries.slice(0, 8);
+  try {
+    if (typeof chrome !== 'undefined' && chrome.storage?.local) {
+      await chrome.storage.local.set({ [RECENT_PLAYERS_KEY]: trimmed });
+    } else if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(RECENT_PLAYERS_KEY, JSON.stringify(trimmed));
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 function tabStorageKey(tabId: number): string {
   return `${TAB_STORAGE_PREFIX}${tabId}`;
