@@ -11,7 +11,13 @@ export type RuntimeMessage =
   | { type: 'VALKLENS_CAPTURE_ACTIVE_TAB'; tabId?: number }
   | { type: 'VALKLENS_START_SELECT_AREA'; tabId?: number }
   | { type: 'VALKLENS_GET_TAB_URL'; tabId?: number }
-  | { type: 'VALKLENS_OPEN_TAB'; url: string }
+  | { type: 'VALKLENS_TAB_URL_CHANGED'; tabId: number; url: string }
+  | {
+      type: 'VALKLENS_OPEN_TAB';
+      url: string;
+      target?: 'same' | 'new-background' | 'new-active';
+      tabId?: number;
+    }
   | { type: 'VALKLENS_OVERLAY_START' }
   | { type: 'VALKLENS_AREA_SELECTED'; cropRect: CropRect }
   | { type: 'VALKLENS_AREA_CANCELLED'; tabId?: number }

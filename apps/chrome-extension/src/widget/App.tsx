@@ -10,6 +10,7 @@ import {
 import {
   START_FEN,
   createTimelineFromFen,
+  detectPlayerFromUrl,
   fetchLiveChessCloudRound,
   fetchLiveChessCloudTournament,
   formatClockSeconds,
@@ -23,6 +24,7 @@ import {
   lookupOpeningForTimeline,
   parseLiveChessCloudId,
   parseLiveChessCloudTarget,
+  parseUscfEventId,
   pickDefaultBroadcastRound,
   playMoveOnTimeline,
   playUciSequenceOnTimeline,
@@ -34,6 +36,7 @@ import {
   type BroadcastPairing,
   type BroadcastPlayer,
   type BroadcastTournament,
+  type DetectedPlayerTab,
   type GameTimeline,
   type Orientation,
   type SideColor,
@@ -59,10 +62,12 @@ import {
   loadTabWorkspace,
   saveSettings,
   saveTabWorkspace,
+  type AppSection,
   type ScanMode,
   type ValkLensSettings,
 } from './storage';
 import { HeaderBar } from './components/HeaderBar';
+import { PlayersView } from './components/PlayersView';
 import { Toolbar } from './components/Toolbar';
 import { EmptyDropzone } from './components/EmptyDropzone';
 import { EvalBar } from './components/EvalBar';
@@ -165,6 +170,9 @@ export function App() {
     typeof document === 'undefined' ? true : !document.hidden
   );
   const [tabHydrated, setTabHydrated] = useState<boolean>(() => panelTabId === null);
+  const [activeSection, setActiveSection] = useState<AppSection>('boards');
+  const [detectedTabPlayer, setDetectedTabPlayer] = useState<DetectedPlayerTab | null>(null);
+  const [activeTabEventId, setActiveTabEventId] = useState<string | null>(null);
   const [scanMode, setScanMode] = useState<ScanMode>(hasExtensionApi ? 'auto' : 'screen');
   const [preferredTurn, setPreferredTurn] = useState<SideColor>('w');
   const [timeline, setTimeline] = useState<GameTimeline | null>(null);
@@ -258,27 +266,37 @@ export function App() {
     return () => document.removeEventListener('visibilitychange', onVisibilityChange);
   }, []);
 
-  // Detect if the active Chrome tab is already on LiveChessCloud
-  const refreshDetectedTabBroadcast = useCallback(async () => {
+  // Detect if the active Chrome tab is on LiveChessCloud or a USCF/FIDE player page
+  const applyDetectedTabUrl = useCallback((url?: string | null) => {
+    if (url && url.toLowerCase().includes('livechesscloud.com')) {
+      setDetectedTabBroadcastId(parseLiveChessCloudId(url));
+    } else {
+      setDetectedTabBroadcastId(null);
+    }
+    setDetectedTabPlayer(detectPlayerFromUrl(url));
+    setActiveTabEventId(parseUscfEventId(url));
+  }, []);
+
+  const refreshDetectedTabUrl = useCallback(async () => {
     if (!hasExtensionApi) return;
     try {
       const res = (await chrome.runtime.sendMessage({
         type: 'VALKLENS_GET_TAB_URL',
         tabId: panelTabId ?? undefined,
       } satisfies RuntimeMessage)) as TabUrlResponse;
-      if (res?.ok && res.url && res.url.toLowerCase().includes('livechesscloud.com')) {
-        setDetectedTabBroadcastId(parseLiveChessCloudId(res.url));
+      if (res?.ok && res.url) {
+        applyDetectedTabUrl(res.url);
       } else {
-        setDetectedTabBroadcastId(null);
+        applyDetectedTabUrl(null);
       }
     } catch {
-      setDetectedTabBroadcastId(null);
+      applyDetectedTabUrl(null);
     }
-  }, [hasExtensionApi, panelTabId]);
+  }, [hasExtensionApi, panelTabId, applyDetectedTabUrl]);
 
   useEffect(() => {
-    void refreshDetectedTabBroadcast();
-  }, [refreshDetectedTabBroadcast]);
+    void refreshDetectedTabUrl();
+  }, [refreshDetectedTabUrl]);
 
   const exitBroadcast = useCallback(() => {
     broadcastEtagRef.current = undefined;
@@ -677,7 +695,7 @@ export function App() {
       infinite: settings.infiniteAnalysis,
       hashMb: settings.hashMb,
     });
-    if (engineEnabled && !editMode && pageVisible) {
+    if (engineEnabled && !editMode && pageVisible && activeSection === 'boards') {
       if (threatMode && !threatFen) {
         sf.stop();
       } else if (engineTargetFen) {
@@ -695,6 +713,7 @@ export function App() {
     threatFen,
     editMode,
     pageVisible,
+    activeSection,
     settings.multiPv,
     settings.engineDepth,
     settings.infiniteAnalysis,
@@ -828,6 +847,14 @@ export function App() {
         return;
       }
 
+      if (message.type === 'VALKLENS_TAB_URL_CHANGED') {
+        if (panelTabId !== null && message.tabId !== panelTabId) {
+          return;
+        }
+        applyDetectedTabUrl(message.url);
+        return;
+      }
+
       if (message.type === 'VALKLENS_AREA_CAPTURED') {
         setLastSourceDataUrl(message.dataUrl);
         void cropDataUrlToBlob(message.dataUrl, message.cropRect)
@@ -854,7 +881,7 @@ export function App() {
 
     chrome.runtime.onMessage.addListener(listener);
     return () => chrome.runtime.onMessage.removeListener(listener);
-  }, [hasExtensionApi, panelTabId, runImageRecognition]);
+  }, [hasExtensionApi, panelTabId, runImageRecognition, applyDetectedTabUrl]);
 
   // Global clipboard paste (Cmd+V / Ctrl+V)
   useEffect(() => {
@@ -1221,7 +1248,23 @@ export function App() {
   const handleOpenExternal = (url: string) => {
     if (hasExtensionApi) {
       chrome.runtime
-        .sendMessage({ type: 'VALKLENS_OPEN_TAB', url } satisfies RuntimeMessage)
+        .sendMessage({ type: 'VALKLENS_OPEN_TAB', url, target: 'new-active' } satisfies RuntimeMessage)
+        .catch(() => window.open(url, '_blank', 'noopener,noreferrer'));
+    } else {
+      window.open(url, '_blank', 'noopener,noreferrer');
+    }
+  };
+
+  const handleOpenPlayerUrl = (url: string, options?: { newTab?: boolean }) => {
+    if (hasExtensionApi) {
+      const target = options?.newTab ? 'new-background' : 'same';
+      chrome.runtime
+        .sendMessage({
+          type: 'VALKLENS_OPEN_TAB',
+          url,
+          target,
+          tabId: panelTabId ?? undefined,
+        } satisfies RuntimeMessage)
         .catch(() => window.open(url, '_blank', 'noopener,noreferrer'));
     } else {
       window.open(url, '_blank', 'noopener,noreferrer');
@@ -1262,11 +1305,17 @@ export function App() {
       />
 
       <HeaderBar
+        activeSection={activeSection}
+        hasDetectedTabPlayer={Boolean(detectedTabPlayer)}
         hasExtensionApi={hasExtensionApi}
         scanMode={scanMode}
         scanning={scanning}
         resolvedTheme={resolvedTheme}
         broadcastActive={Boolean(broadcastTournament)}
+        onSelectSection={(next) => {
+          setActiveSection(next);
+          void refreshDetectedTabUrl();
+        }}
         onScan={triggerScan}
         onSelectMode={(mode) => {
           setScanMode(mode);
@@ -1274,7 +1323,7 @@ export function App() {
         }}
         onOpenBroadcast={() => {
           setBroadcastModalError(null);
-          void refreshDetectedTabBroadcast();
+          void refreshDetectedTabUrl();
           setBroadcastModalOpen(true);
         }}
         onToggleTheme={() =>
@@ -1282,6 +1331,16 @@ export function App() {
         }
       />
 
+      {activeSection === 'players' ? (
+        <div className="vl-body">
+          <PlayersView
+            detectedTabPlayer={detectedTabPlayer}
+            activeTabEventId={activeTabEventId}
+            onOpenUrl={handleOpenPlayerUrl}
+          />
+        </div>
+      ) : (
+        <>
       <Toolbar
         hasBoard={Boolean(timeline)}
         hasLastFrame={Boolean(lastSourceDataUrl)}
@@ -1349,7 +1408,7 @@ export function App() {
             }}
             onOpenBroadcastModal={() => {
               setBroadcastModalError(null);
-              void refreshDetectedTabBroadcast();
+              void refreshDetectedTabUrl();
               setBroadcastModalOpen(true);
             }}
             onUploadClick={() => fileInputRef.current?.click()}
@@ -1385,7 +1444,7 @@ export function App() {
                 onSelectBoard={(b) => void handleSelectBroadcastBoard(b)}
                 onChangeBroadcast={() => {
                   setBroadcastModalError(null);
-                  void refreshDetectedTabBroadcast();
+                  void refreshDetectedTabUrl();
                   setBroadcastModalOpen(true);
                 }}
               />
@@ -1732,6 +1791,8 @@ export function App() {
             <ExternalLink size={12} />
           </button>
         </footer>
+      )}
+        </>
       )}
 
       {broadcastModalOpen && (

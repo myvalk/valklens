@@ -47,6 +47,20 @@ chrome.tabs.onRemoved.addListener((tabId) => {
     .catch(() => undefined);
 });
 
+// Notify this tab's side panel whenever the tab navigates to a new URL
+// (powers live USCF player & LiveChessCloud broadcast auto-detection)
+chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+  const nextUrl = changeInfo.url ?? (changeInfo.status === 'complete' ? tab.url : undefined);
+  if (!nextUrl) return;
+  chrome.runtime
+    .sendMessage({
+      type: 'VALKLENS_TAB_URL_CHANGED',
+      tabId,
+      url: nextUrl,
+    } satisfies RuntimeMessage)
+    .catch(() => undefined);
+});
+
 function isInjectableUrl(url?: string): boolean {
   if (!url) return false;
   return (
@@ -187,7 +201,33 @@ chrome.runtime.onMessage.addListener(
     }
 
     if (message.type === 'VALKLENS_OPEN_TAB' && message.url) {
-      chrome.tabs.create({ url: message.url }).catch(() => undefined);
+      const target = message.target ?? 'new-active';
+      if (target === 'same') {
+        void resolveTargetTab(message.tabId)
+          .then((tab) => {
+            if (tab?.id !== undefined) {
+              return chrome.tabs.update(tab.id, { url: message.url });
+            }
+            return chrome.tabs.create({ url: message.url });
+          })
+          .catch(() => chrome.tabs.create({ url: message.url }).catch(() => undefined));
+      } else if (target === 'new-background') {
+        void resolveTargetTab(message.tabId)
+          .then((tab) =>
+            chrome.tabs.create({
+              url: message.url,
+              active: false,
+              ...(tab?.windowId !== undefined ? { windowId: tab.windowId } : {}),
+              ...(tab?.index !== undefined ? { index: tab.index + 1 } : {}),
+              ...(tab?.id !== undefined ? { openerTabId: tab.id } : {}),
+            })
+          )
+          .catch(() =>
+            chrome.tabs.create({ url: message.url, active: false }).catch(() => undefined)
+          );
+      } else {
+        chrome.tabs.create({ url: message.url }).catch(() => undefined);
+      }
       sendResponse({ ok: true } satisfies ActionResponse);
       return false;
     }
